@@ -1,13 +1,12 @@
 //! Types and helpers available to shaders compiled by the Zig SPIR-V backend.
-//! Shaders import this as `@import("shader")`.
 
 const std = @import("std");
 const gpu = @import("gpu");
 const pie_spirv = @import("pie_spirv");
 
 pub const spirv = std.spirv; // TODO: remove this line
-pub const NodeDesc = pie_spirv.ModuleApi.NodeDesc;
-pub const ModuleDesc = pie_spirv.ModuleApi.ModuleDesc;
+pub const NodeDesc = pie_spirv.NodeDesc;
+pub const ModuleDesc = pie_spirv.ModuleDesc;
 
 pub const math = @import("math");
 
@@ -39,7 +38,7 @@ pub fn GpuParams(comptime module_desc: ModuleDesc) type {
 }
 
 /// The shader type of `param`. Its std140 layout is the layout the engine packs.
-fn paramType(comptime param: pie_spirv.ModuleApi.ParamDesc) type {
+fn paramType(comptime param: pie_spirv.ParamDesc) type {
     const Elem = switch (param.typ) {
         .f32 => f32,
         .i32 => i32,
@@ -49,7 +48,7 @@ fn paramType(comptime param: pie_spirv.ModuleApi.ParamDesc) type {
     return if (param.len == 1) Elem else [param.len]Elem;
 }
 
-fn enumType(comptime param: pie_spirv.ModuleApi.ParamDesc) type {
+fn enumType(comptime param: pie_spirv.ParamDesc) type {
     if (param.enum_names.len == 0) {
         @compileError("enum_u32 param '" ++ param.name ++ "' has no enum_names");
     }
@@ -102,7 +101,7 @@ fn getSocketIdx(comptime desc: NodeDesc, comptime name: []const u8) usize {
     unreachable;
 }
 
-pub fn toSpirvUsage(socket: pie_spirv.ModuleApi.SocketDesc) std.lang.Type.Spirv.Image.Usage {
+pub fn toSpirvUsage(socket: pie_spirv.SocketDesc) std.lang.Type.Spirv.Image.Usage {
     return switch (socket.access) {
         // .read => .{ .sampled = T },
         .read => .{ .sampled = f32 },

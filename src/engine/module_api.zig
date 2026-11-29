@@ -5,6 +5,11 @@ const gpu = @import("gpu");
 pub const Resource = gpu.Resource;
 pub const DataType = gpu.DataType;
 
+/// Image-parameter uniform contract; shader modules also read this list.
+pub const ImgParam = @import("ImgParam.zig");
+pub const ImgParams = ImgParam.ImgParams;
+pub const ImgParamsGpu = ImgParam.ImgParamsGpu;
+
 /// How a parameter's value bytes are encoded.
 pub const ParamType = enum {
     i32,

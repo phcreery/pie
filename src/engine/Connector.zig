@@ -1,13 +1,7 @@
-//! A connector is the data that flows between modules or nodes, plus the
-//! color profile it carries. A connector holds one resource: a texture or a
-//! storage buffer. The pipeline owns the resource and `deinit` frees it.
-
 const gpu = @import("gpu");
 const ColorProfile = @import("ColorProfile.zig");
 
-/// The allocated GPU resource. Exactly one variant is live; `null` in
-/// `Connector.data` is a lazy connector that the pipeline fills during
-/// allocation.
+/// The allocated GPU resource
 pub const Data = union(enum) {
     texture: gpu.Texture,
     buffer: gpu.Buffer,

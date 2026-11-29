@@ -14,7 +14,7 @@ var gpa = std.heap.DebugAllocator(.{
 
 // Every host allocation made through this allocator shows up in Tracy's
 // Memory view (live bytes, alloc/free timeline, leak candidates). With Tracy
-// disabled the wrapper is bypassed entirely.
+// disabled the wrapper is bypassed.
 //
 // This mirrors `ztracy.TracyAllocator`, minus its "resize/remap failed"
 // messages: `DebugAllocator` cannot remap, so the normal alloc+copy+free

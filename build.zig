@@ -108,9 +108,9 @@ pub fn build(b: *Build) !void { // $ls root_id 0
         .imports = &.{},
     });
 
-    // NODE GRAPH MODULE (Zig port of imnodes)
-    const mod_nodes = b.createModule(.{
-        .root_source_file = b.path("src/nodes/root.zig"),
+    // IMNODES MODULE (Zig port of Nelarius/imnodes)
+    const mod_imnodes = b.createModule(.{
+        .root_source_file = b.path("src/imnodes/root.zig"),
         .target = target,
         .optimize = optimize,
         .imports = &.{
@@ -205,7 +205,7 @@ pub fn build(b: *Build) !void { // $ls root_id 0
 
     // SPIR-V-FACING ENGINE MODULE
     const mod_pie_spirv = b.createModule(.{
-        .root_source_file = b.path("src/engine/shader_api.zig"),
+        .root_source_file = b.path("src/engine/module_api.zig"),
         .target = b.resolveTargetQuery(spv.target_query),
         .optimize = optimize,
         .imports = &.{
@@ -274,7 +274,7 @@ pub fn build(b: *Build) !void { // $ls root_id 0
         .imports = &.{
             .{ .name = "session", .module = mod_session },
             .{ .name = "pie", .module = mod_pie },
-            .{ .name = "nodes", .module = mod_nodes },
+            .{ .name = "imnodes", .module = mod_imnodes },
             .{ .name = cimgui_conf.module_name, .module = dep_cimgui.module(cimgui_conf.module_name) },
             .{ .name = "sokol", .module = dep_sokol.module("sokol") },
         },
@@ -358,15 +358,15 @@ pub fn build(b: *Build) !void { // $ls root_id 0
     const run_pool_unit_tests = b.addRunArtifact(pool_unit_tests);
     test_step.dependOn(&run_pool_unit_tests.step);
 
-    // NODES
-    const nodes_unit_tests = b.addTest(.{
-        .name = "nodes unit tests",
+    // IMNODES
+    const imnodes_unit_tests = b.addTest(.{
+        .name = "imnodes unit tests",
         .use_llvm = true,
-        .root_module = mod_nodes,
+        .root_module = mod_imnodes,
         .test_runner = .{ .path = b.path("testing/test_runner.zig"), .mode = .simple },
     });
-    const run_nodes_unit_tests = b.addRunArtifact(nodes_unit_tests);
-    test_step.dependOn(&run_nodes_unit_tests.step);
+    const run_imnodes_unit_tests = b.addRunArtifact(imnodes_unit_tests);
+    test_step.dependOn(&run_imnodes_unit_tests.step);
 
     // MATH
     const math_unit_tests = b.addTest(.{

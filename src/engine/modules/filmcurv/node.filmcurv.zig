@@ -6,7 +6,7 @@
 //!     -Mshader=src/spirv/spirv.zig \
 //!     -Mmath=src/math/root.zig \
 //!     --dep math --dep gpu \
-//!     -Mpie_spirv=src/engine/shader_api.zig \
+//!     -Mpie_spirv=src/engine/module_api.zig \
 //!     -Mgpu=src/gpu/types.zig
 //!   spirv-dis filmcurv.comp.spv | less
 

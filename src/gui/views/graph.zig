@@ -14,13 +14,13 @@ const std = @import("std");
 const ig = @import("cimgui");
 const session = @import("session");
 const pie = @import("pie");
-const nodes = @import("nodes");
+const imnodes = @import("imnodes");
 
 const slog = std.log.scoped(.graph);
 
 pub const GraphView = struct {
     allocator: std.mem.Allocator,
-    editor: nodes.Editor,
+    editor: imnodes.Editor,
 
     entries: std.ArrayList(Entry) = .empty,
     needs_fit: bool = false,
@@ -36,7 +36,7 @@ pub const GraphView = struct {
     };
 
     pub fn init(allocator: std.mem.Allocator) GraphView {
-        return .{ .allocator = allocator, .editor = nodes.Editor.init(allocator) };
+        return .{ .allocator = allocator, .editor = imnodes.Editor.init(allocator) };
     }
 
     pub fn deinit(self: *GraphView) void {
@@ -123,8 +123,8 @@ pub const GraphView = struct {
     }
 
     fn drawNodes(self: *GraphView, s: *session.Session) void {
-        var inputs: [pie.api.MAX_SOCKETS]nodes.Pin = undefined;
-        var outputs: [pie.api.MAX_SOCKETS]nodes.Pin = undefined;
+        var inputs: [pie.api.MAX_SOCKETS]imnodes.Pin = undefined;
+        var outputs: [pie.api.MAX_SOCKETS]imnodes.Pin = undefined;
 
         for (self.entries.items) |entry| {
             const mod = s.pipeline.module_pool.getPtr(entry.handle) catch continue;
@@ -136,7 +136,7 @@ pub const GraphView = struct {
             var output_count: usize = 0;
             for (mod.sockets, 0..) |maybe_socket, socket_index| {
                 const socket = maybe_socket orelse continue;
-                const pin = nodes.Pin{
+                const pin = imnodes.Pin{
                     .key = @intCast(socket_index),
                     .label = socket.name,
                 };
@@ -199,7 +199,7 @@ pub const GraphView = struct {
     // edits
     // ------------------------------------------------------------------
 
-    fn connect(self: *GraphView, s: *session.Session, request: nodes.ConnectRequest) void {
+    fn connect(self: *GraphView, s: *session.Session, request: imnodes.ConnectRequest) void {
         _ = self;
         const src = s.pipeline.module_pool.getPtr(.{ .id = request.from.node }) catch return;
         const dst = s.pipeline.module_pool.getPtr(.{ .id = request.to.node }) catch return;
@@ -249,7 +249,7 @@ pub const GraphView = struct {
         s.requestRun();
     }
 
-    fn disconnectInput(self: *GraphView, s: *session.Session, pin: nodes.PinRef) void {
+    fn disconnectInput(self: *GraphView, s: *session.Session, pin: imnodes.PinRef) void {
         _ = self;
         const mod = s.pipeline.module_pool.getPtr(.{ .id = pin.node }) catch return;
         const socket = if (mod.sockets[pin.index]) |*sock| sock else return;
