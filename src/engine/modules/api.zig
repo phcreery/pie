@@ -6,7 +6,7 @@ pub const math = @import("math");
 pub const ROI = gpu.ROI;
 pub const CFA = @import("../CFA.zig");
 
-const ModuleApi = @import("../module_api.zig");
+const ModuleApi = @import("../module_types.zig");
 pub const ShaderTypeEnum = ModuleApi.ShaderTypeEnum;
 pub const ShaderSource = ModuleApi.ShaderSource;
 pub const ShaderLanguage = ModuleApi.ShaderLanguage;

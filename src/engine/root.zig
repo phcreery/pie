@@ -9,7 +9,7 @@ pub const std140 = gpu.std140;
 
 pub const CFA = @import("CFA.zig");
 pub const ColorProfile = @import("ColorProfile.zig");
-pub const ModuleApi = @import("module_api.zig");
+pub const ModuleApi = @import("module_types.zig");
 pub const ui = @import("ui.zig");
 pub const ImgParams = @import("ImgParams.zig");
 

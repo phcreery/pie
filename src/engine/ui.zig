@@ -1,7 +1,7 @@
 //! UI vocabulary for pipeline module parameters.
 //!
 //! The parameter *description* (`ParamType`/`ParamDesc`) lives with the module
-//! API in `module_api.zig`; this file is only the editor-facing side: the
+//! API in `module_types.zig`; this file is only the editor-facing side: the
 //! widgets a parameter can be drawn with.
 
 const std = @import("std");

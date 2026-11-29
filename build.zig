@@ -205,7 +205,7 @@ pub fn build(b: *Build) !void { // $ls root_id 0
 
     // SPIR-V-FACING ENGINE MODULE
     const mod_pie_spirv = b.createModule(.{
-        .root_source_file = b.path("src/engine/module_api.zig"),
+        .root_source_file = b.path("src/engine/module_types.zig"),
         .target = b.resolveTargetQuery(spv.target_query),
         .optimize = optimize,
         .imports = &.{
