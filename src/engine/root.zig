@@ -11,8 +11,7 @@ pub const CFA = @import("CFA.zig");
 pub const ColorProfile = @import("ColorProfile.zig");
 pub const ModuleApi = @import("module_api.zig");
 pub const ui = @import("ui.zig");
-pub const ImgParam = @import("ImgParam.zig");
-pub const ImgParams = ImgParam.ImgParams;
+pub const ImgParams = @import("ImgParams.zig");
 
 pub const Module = @import("Module.zig");
 pub const Node = @import("Node.zig");

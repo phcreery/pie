@@ -2,9 +2,8 @@ const gpu = @import("gpu");
 const ui = @import("ui.zig");
 
 const ColorProfile = @import("ColorProfile.zig");
-pub const ImgParam = @import("ImgParam.zig");
-pub const ImgParams = ImgParam.ImgParams;
-pub const ImgParamsGpu = ImgParam.ImgParamsGpu;
+pub const ImgParams = @import("ImgParams.zig");
+pub const ImgParamsGpu = ImgParams.ImgParamsGpu;
 
 /// How a parameter's value bytes are encoded.
 pub const ParamType = enum {

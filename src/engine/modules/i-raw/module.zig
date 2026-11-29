@@ -123,7 +123,7 @@ pub fn modifyOut(pipe: api.PipelineHandle, mod: api.ModuleHandle) !void {
     // NOTE: single-channel rggb storage (one photosite per texel), so the
     // ROI is the true photosite dimensions of the sensor.
 
-    var orientation: api.ImgParam.Orientation = .normal;
+    var orientation: api.ImgParams.Orientation = .normal;
     if (raw_image.user_flip != -1) {
         orientation = switch (raw_image.user_flip) {
             1 => .normal,

@@ -42,7 +42,8 @@ pub const Connector = @import("../Connector.zig");
 pub const Param = @import("../Param.zig");
 pub const HistoryConfig = @import("../histlist.zig").HistoryConfig;
 
-pub const ImgParam = ModuleApi.ImgParam;
+pub const ImgParams = ModuleApi.ImgParams;
+pub const ImgParamsGpu = ModuleApi.ImgParamsGpu;
 
 comptime {
     std.debug.assert(gpu.MAX_BINDINGS == MAX_SOCKETS);

@@ -91,7 +91,7 @@ pub fn read(allocator: std.mem.Allocator, io: std.Io, file_path: []const u8) !Ra
     }
 
     // LibRaw exposes cam_xyz as CAM<-XYZ. Store the actual inverse here so the
-    // ImgParam field name matches its contents: XYZ<-CAM.
+    // ImgParams field name matches its contents: XYZ<-CAM.
     const xyz_d65_from_cam = Mat3.fromArray(cam_xyz).inv().toArray();
     // TODO: CAT16 adapt this to D65 if needed
 
