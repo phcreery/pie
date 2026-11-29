@@ -1,11 +1,7 @@
-const ui = @import("ui.zig");
-pub const ParamUI = ui.ParamUI;
-const ColorProfile = @import("ColorProfile.zig");
 const gpu = @import("gpu");
-pub const Resource = gpu.Resource;
-pub const DataType = gpu.DataType;
+const ui = @import("ui.zig");
 
-/// Image-parameter uniform contract; shader modules also read this list.
+const ColorProfile = @import("ColorProfile.zig");
 pub const ImgParam = @import("ImgParam.zig");
 pub const ImgParams = ImgParam.ImgParams;
 pub const ImgParamsGpu = ImgParam.ImgParamsGpu;
@@ -65,8 +61,8 @@ pub const SocketType = enum {
 pub const SocketDesc = struct {
     name: []const u8,
     access: SocketType,
-    resource: Resource,
-    datatype: DataType,
+    resource: gpu.Resource,
+    datatype: gpu.DataType,
     color_profile: ?ColorProfile = null,
 };
 
@@ -98,7 +94,7 @@ pub const ModuleDesc = struct {
     params: []const ParamDesc,
 
     /// UI hints for the editor; index-aligned with `params`.
-    params_ui: []const ParamUI,
+    params_ui: []const ui.ParamUI,
 
     // The sockets describe the module's input and output interface
     sockets: []const SocketDesc,
