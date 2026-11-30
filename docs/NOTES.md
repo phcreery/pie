@@ -92,7 +92,30 @@
 - https://hugin.sourceforge.io/download/
 - https://github.com/krupkat/xpano
 - https://github.com/stanleyedward/panorama-image-stitching
-- https://github.com/phcreery/vkdt/tree/align_surf
+- https://github.com/deepanshut041/feature-detection
+- https://opencv24-python-tutorials.readthedocs.io/en/latest/py_tutorials/py_feature2d/py_table_of_contents_feature2d/py_table_of_contents_feature2d.html
+- https://mikhail-kennerley.medium.com/a-comparison-of-sift-surf-and-orb-on-opencv-59119b9ec3d0
+- SIFT (Scale-Invariant Feature Transform, 2004) [Patent expired in 2020]
+- PopSift (SIFT algorithm in CUDA, 2018)
+  - https://github.com/alicevision/popsift
+- SURF (Speeded Up Robust Features, 2006, 2008) [Patented]
+  - Patent: https://worldwide.espacenet.com/publicationDetails/biblio?CC=US&NR=2009238460A1&KC=A1&FT=D&ND=&date=20090924&DB=&locale=en_EP
+  - https://en.wikipedia.org/wiki/Speeded_up_robust_features
+  - Paper: https://people.ee.ethz.ch/~surf/eccv06.pdf
+  - https://github.com/herbertbay/SURF
+  - http://www.vision.ee.ethz.ch/~surf
+- Speeded Up SURF or gpusurf (2010)
+  - https://asrl.utias.utoronto.ca/code/gpusurf/
+  - Paper: https://people.xiph.org/~tterribe/pubs/gpusurf.pdf
+  - https://github.com/phcreery/vkdt/tree/align_surf
+  - https://github.com/deepanshut041/feature-detection/tree/master/surf
+- ORB (Orientated FAST and Robust BRIEF, 2011)
+  - Paper: https://ieeexplore.ieee.org/stamp/stamp.jsp?tp=&arnumber=6126544
+  - https://en.wikipedia.org/wiki/Oriented_FAST_and_rotated_BRIEF
+  - https://github.com/opencv/opencv/blob/5.x/modules/features/src/orb.cpp
+  - https://github.com/ImranNawar/orb_feature_descriptor
+  - https://github.com/Accustomer/CUDA-ORB
+  - https://github.com/deepanshut041/feature-detection/blob/master/orb/README.md
 
 ## Misc
 
