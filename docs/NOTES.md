@@ -46,6 +46,12 @@
 - https://docs.darktable.org/usermanual/development/en/module-reference/processing-modules/color-calibration/
 - https://docs.darktable.org/usermanual/development/en/module-reference/processing-modules/white-balance/
 
+- https://discuss.pixls.us/t/white-balance-vs-color-calibration/57795/13
+- https://discuss.pixls.us/t/color-calibration-white-balance/57859/2
+- https://ansel.photos/en/resources/white-balances/#real-life-pictures-have-more-than-one-illuminant
+- https://ansel.photos/en/doc/views/darkroom/modules/color-calibration/
+- https://yuhaozhu.com/blog/chromatic-adaptation.html
+
 ### Camera and Lens
 
 - https://ciechanow.ski/cameras-and-lenses/
