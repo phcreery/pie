@@ -168,7 +168,7 @@ pub fn clearShaderCache(self: *Self) void {
 pub fn compileShader(self: *Self, shader_source: ShaderSource) !Shader {
     const shader = self.shader_cache.get(shader_source) orelse blk: {
         slog.info("Shader not found in cache, compiling new shader", .{});
-        const shader = try Shader.compile(self, shader_source);
+        const shader = try Shader.compile(self.allocator, self, shader_source);
         self.shader_cache.put(shader_source, shader) catch {
             slog.err("Failed to cache shader", .{});
         };

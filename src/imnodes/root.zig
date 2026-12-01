@@ -10,7 +10,7 @@
 //!   handles can be used directly.
 //!
 //! Features: panning, cursor-anchored zoom, grid, node drag (moving the whole
-//! selection), box selection,
+//! selection), box selection with a live preview,
 //! link dragging with creation events, picking up a connected input's link by
 //! its end (rewire or drop on the canvas to remove it), link selection, hover
 //! queries, per-editor pan/zoom. Node bodies are drawn from a fixed layout
@@ -109,7 +109,9 @@ pub const Style = struct {
     node_width: f32 = 196,
     node_padding: f32 = 8,
     row_gap: f32 = 5,
-    corner_rounding: f32 = 4,
+    /// Node card corner radius in graph units. `null` inherits ImGui's
+    /// `WindowRounding`, so the canvas follows the app's theme.
+    corner_rounding: ?f32 = null,
     pin_radius: f32 = 4.5,
     pin_hover_radius: f32 = 11,
     link_thickness: f32 = 2,
@@ -173,8 +175,6 @@ pub const Editor = struct {
     /// Screen pixels per graph unit. Node positions, sizes and pins are graph
     /// units; everything drawn and hit-tested is converted through `zoom`.
     zoom: f32 = 1,
-    /// Screen pixels per ImGui wheel unit. Trackpads report both axes.
-    pan_speed: f32 = 16,
 
     nodes: std.AutoHashMapUnmanaged(u64, NodeState) = .empty,
     links: std.AutoHashMapUnmanaged(LinkKey, LinkState) = .empty,
@@ -244,24 +244,9 @@ pub const Editor = struct {
 
         self.window_hovered = ig.igIsWindowHovered(ig.ImGuiHoveredFlags_None);
 
-        // two-finger scroll pans both axes, shift+wheel turns a mouse's
-        // vertical wheel into horizontal panning, and ctrl/cmd+wheel zooms
-        // around the cursor
-        if (self.window_hovered) {
-            const wheel_x = io.*.MouseWheelH;
-            const wheel_y = io.*.MouseWheel;
-            if ((io.*.KeyCtrl or io.*.KeySuper) and (wheel_x != 0 or wheel_y != 0)) {
-                self.zoomAt(self.mouse, wheel_y + wheel_x);
-            } else if (wheel_x != 0) {
-                self.pan.x += wheel_x * self.pan_speed;
-                self.pan.y += wheel_y * self.pan_speed;
-            } else if (wheel_y != 0) {
-                if (io.*.KeyShift) {
-                    self.pan.x += wheel_y * self.pan_speed;
-                } else {
-                    self.pan.y += wheel_y * self.pan_speed;
-                }
-            }
+        // the wheel zooms around the cursor; panning is a drag gesture
+        if (self.window_hovered and io.*.MouseWheel != 0) {
+            self.zoomAt(self.mouse, io.*.MouseWheel);
         }
 
         const dl = ig.igGetWindowDrawList();
@@ -289,12 +274,12 @@ pub const Editor = struct {
         const left_released = ig.igIsMouseReleased(ig.ImGuiMouseButton_Left);
         const middle_clicked = ig.igIsMouseClickedEx(ig.ImGuiMouseButton_Middle, false);
         const middle_released = ig.igIsMouseReleased(ig.ImGuiMouseButton_Middle);
-        const additive = io.*.KeyCtrl or io.*.KeySuper;
-        const alt = io.*.KeyAlt;
+        const additive = io.*.KeyShift;
+        const pan = io.*.KeyCtrl or io.*.KeySuper;
 
         // start an interaction
         if (std.meta.activeTag(self.interaction) == .none and can_hover) {
-            if ((middle_clicked) or (left_clicked and alt)) {
+            if (middle_clicked or (left_clicked and pan)) {
                 self.interaction = .panning;
             } else if (left_clicked) {
                 if (self.hovered_pin) |pin| {
@@ -325,7 +310,7 @@ pub const Editor = struct {
         switch (self.interaction) {
             .none => {},
             .panning => {
-                // panning can be started with the middle button or alt+left
+                // panning can be started with the middle button or ctrl+left
                 if (middle_released or left_released) self.interaction = .none;
             },
             .drag_node => {
@@ -430,21 +415,24 @@ pub const Editor = struct {
         const dl = ig.igGetWindowDrawList();
         const pad = self.style.node_padding * self.zoom;
         const title_h = (font + self.style.node_padding) * self.zoom;
-        const rounding = self.style.corner_rounding * self.zoom;
+        const rounding = self.nodeRounding() * self.zoom;
 
-        const bg = if (state.selected)
+        // box selection commits on release; highlight the nodes the box covers
+        // now so the drag previews its outcome
+        const selected = state.selected or self.boxSelectPreview(state.rect);
+        const bg = if (selected)
             self.style.node_bg_selected
         else if (state.hovered)
             self.style.node_bg_hovered
         else
             self.style.node_bg;
-        const title_bg = if (state.selected)
+        const title_bg = if (selected)
             self.style.title_bg_selected
         else if (state.hovered)
             self.style.title_bg_hovered
         else
             self.style.title_bg;
-        const outline = if (state.selected) self.style.node_outline_selected else self.style.node_outline;
+        const outline = if (selected) self.style.node_outline_selected else self.style.node_outline;
 
         ig.ImDrawList_AddRectFilledEx(dl, toIm(screen.min), toIm(screen.max), col(bg), rounding, ig.ImDrawFlags_RoundCornersAll);
         ig.ImDrawList_AddRectFilledEx(
@@ -664,6 +652,21 @@ pub const Editor = struct {
 
     fn toWorld(self: *const Editor, p: Vec2) Vec2 {
         return p.sub(self.origin()).scale(1.0 / self.zoom);
+    }
+
+    /// Resolved node card rounding: the style override, else the ImGui theme's
+    /// window rounding.
+    fn nodeRounding(self: *const Editor) f32 {
+        return self.style.corner_rounding orelse ig.igGetStyle().*.WindowRounding;
+    }
+
+    /// Whether the active box selection covers `rect`. The selection commits on
+    /// release; this only drives the preview highlight.
+    fn boxSelectPreview(self: *const Editor, rect: Rect) bool {
+        return switch (self.interaction) {
+            .box_select => |box| rect.overlaps(Rect.normalized(self.toWorld(box.start), self.toWorld(self.mouse))),
+            else => false,
+        };
     }
 
     fn prune(self: *Editor) void {
@@ -1064,7 +1067,7 @@ test "headless: hover, node drag and link creation" {
     try std.testing.expect(request.replace == null);
 }
 
-test "headless: two-axis scroll pans the canvas" {
+test "headless: scroll wheel zooms in and out" {
     const ctx = ig.igCreateContext(null);
     defer ig.igDestroyContext(ctx);
     ig.igSetCurrentContext(ctx);
@@ -1078,10 +1081,10 @@ test "headless: two-axis scroll pans the canvas" {
     defer editor.deinit();
 
     const step = struct {
-        fn run(ed: *Editor, wheel: ?[2]f32) void {
+        fn run(ed: *Editor, wheel: f32) void {
             const gui_io = ig.igGetIO();
             ig.ImGuiIO_AddMousePosEvent(gui_io, 400, 300);
-            if (wheel) |w| ig.ImGuiIO_AddMouseWheelEvent(gui_io, w[0], w[1]);
+            ig.ImGuiIO_AddMouseWheelEvent(gui_io, 0, wheel);
 
             ig.igNewFrame();
             ig.igSetNextWindowPos(.{ .x = 0, .y = 0 }, ig.ImGuiCond_Always);
@@ -1094,13 +1097,15 @@ test "headless: two-axis scroll pans the canvas" {
         }
     }.run;
 
-    step(&editor, null); // establish window hover
-    const before = editor.panValue();
-    step(&editor, .{ 4, -2 });
-    const after = editor.panValue();
+    step(&editor, 0); // establish window hover
+    const start = editor.zoomValue();
 
-    try std.testing.expectApproxEqAbs(before.x + 4 * editor.pan_speed, after.x, 0.01);
-    try std.testing.expectApproxEqAbs(before.y - 2 * editor.pan_speed, after.y, 0.01);
+    step(&editor, 2);
+    const zoomed_in = editor.zoomValue();
+    try std.testing.expect(zoomed_in > start);
+
+    step(&editor, -2);
+    try std.testing.expect(editor.zoomValue() < zoomed_in);
 }
 
 test "headless: dragging an input link moves its end" {
@@ -1187,7 +1192,7 @@ test "headless: dragging an input link moves its end" {
     try std.testing.expectEqual(PinKind.input, request.replace.?.kind);
 }
 
-test "headless: ctrl+wheel zooms around the cursor" {
+test "headless: wheel zoom keeps the point under the cursor fixed" {
     const ctx = ig.igCreateContext(null);
     defer ig.igDestroyContext(ctx);
     ig.igSetCurrentContext(ctx);
@@ -1200,16 +1205,12 @@ test "headless: ctrl+wheel zooms around the cursor" {
     var editor = Editor.init(std.testing.allocator);
     defer editor.deinit();
 
-    // deliver a frame's modifier and wheel events in the same frame
-    io.*.ConfigInputTrickleEventQueue = false;
-
     const canvas = Rect{ .min = .{ .x = 0, .y = 0 }, .max = .{ .x = 800, .y = 600 } };
     const cursor = Vec2{ .x = 500, .y = 200 };
 
     const step = struct {
-        fn run(ed: *Editor, canvas_rect: Rect, mouse: Vec2, wheel: f32, ctrl: bool) void {
+        fn run(ed: *Editor, canvas_rect: Rect, mouse: Vec2, wheel: f32) void {
             const gui_io = ig.igGetIO();
-            ig.ImGuiIO_AddKeyEvent(gui_io, ig.ImGuiMod_Ctrl, ctrl);
             ig.ImGuiIO_AddMousePosEvent(gui_io, mouse.x, mouse.y);
             ig.ImGuiIO_AddMouseWheelEvent(gui_io, 0, wheel);
 
@@ -1224,15 +1225,15 @@ test "headless: ctrl+wheel zooms around the cursor" {
         }
     }.run;
 
-    // establish window hover and ctrl state
-    step(&editor, canvas, cursor, 0, true);
+    // establish window hover
+    step(&editor, canvas, cursor, 0);
     const zoom_before = editor.zoomValue();
     try std.testing.expectApproxEqAbs(@as(f32, 1), zoom_before, 0.001);
 
     const pan_before = editor.panValue();
     const world_before = cursor.sub(canvas.min).sub(pan_before).scale(1.0 / zoom_before);
 
-    step(&editor, canvas, cursor, 2, true);
+    step(&editor, canvas, cursor, 2);
     const zoom_after = editor.zoomValue();
     try std.testing.expect(zoom_after > zoom_before);
 
@@ -1387,4 +1388,92 @@ test "headless: dragging a selected node moves the whole selection" {
     try std.testing.expectApproxEqAbs(@as(f32, 43), a.pos.y, 0.01);
     try std.testing.expectApproxEqAbs(@as(f32, 310), b.pos.x, 0.01);
     try std.testing.expectApproxEqAbs(@as(f32, 43), b.pos.y, 0.01);
+}
+
+test "box selection previews covered nodes before release" {
+    var editor = Editor.init(std.testing.allocator);
+    defer editor.deinit();
+
+    editor.canvas = .{ .min = .{ .x = 0, .y = 0 }, .max = .{ .x = 800, .y = 600 } };
+    editor.mouse = .{ .x = 100, .y = 100 };
+
+    const inside = Rect{ .min = .{ .x = 10, .y = 10 }, .max = .{ .x = 40, .y = 40 } };
+    const outside = Rect{ .min = .{ .x = 200, .y = 200 }, .max = .{ .x = 240, .y = 240 } };
+
+    // no drag yet: no preview
+    try std.testing.expect(!editor.boxSelectPreview(inside));
+
+    editor.interaction = .{ .box_select = .{ .start = .{ .x = 0, .y = 0 }, .additive = false } };
+    try std.testing.expect(editor.boxSelectPreview(inside));
+    try std.testing.expect(!editor.boxSelectPreview(outside));
+}
+
+test "node rounding follows the theme unless overridden" {
+    const ctx = ig.igCreateContext(null);
+    defer ig.igDestroyContext(ctx);
+    ig.igSetCurrentContext(ctx);
+
+    var editor = Editor.init(std.testing.allocator);
+    defer editor.deinit();
+
+    ig.igGetStyle().*.WindowRounding = 7;
+    try std.testing.expectEqual(@as(f32, 7), editor.nodeRounding());
+
+    editor.style.corner_rounding = 3;
+    try std.testing.expectEqual(@as(f32, 3), editor.nodeRounding());
+}
+
+test "headless: ctrl+drag and middle-drag pan the canvas" {
+    const ctx = ig.igCreateContext(null);
+    defer ig.igDestroyContext(ctx);
+    ig.igSetCurrentContext(ctx);
+
+    const io = ig.igGetIO();
+    io.*.DisplaySize = .{ .x = 800, .y = 600 };
+    io.*.DeltaTime = 1.0 / 60.0;
+    _ = ig.ImFontAtlas_Build(io.*.Fonts);
+    // deliver the modifier and button events in the same frame
+    io.*.ConfigInputTrickleEventQueue = false;
+
+    var editor = Editor.init(std.testing.allocator);
+    defer editor.deinit();
+
+    const canvas = Rect{ .min = .{ .x = 0, .y = 0 }, .max = .{ .x = 800, .y = 600 } };
+
+    const step = struct {
+        fn run(ed: *Editor, canvas_rect: Rect, mouse: Vec2, button: ?c_int, down: bool, ctrl: bool) void {
+            const gui_io = ig.igGetIO();
+            ig.ImGuiIO_AddKeyEvent(gui_io, ig.ImGuiMod_Ctrl, ctrl);
+            ig.ImGuiIO_AddMousePosEvent(gui_io, mouse.x, mouse.y);
+            if (button) |b| ig.ImGuiIO_AddMouseButtonEvent(gui_io, b, down);
+
+            ig.igNewFrame();
+            ig.igSetNextWindowPos(.{ .x = 0, .y = 0 }, ig.ImGuiCond_Always);
+            ig.igSetNextWindowSize(.{ .x = canvas_rect.max.x, .y = canvas_rect.max.y }, ig.ImGuiCond_Always);
+            _ = ig.igBegin("test", null, ig.ImGuiWindowFlags_NoTitleBar | ig.ImGuiWindowFlags_NoResize | ig.ImGuiWindowFlags_NoMove | ig.ImGuiWindowFlags_NoSavedSettings);
+            ed.begin(canvas_rect);
+            ed.end();
+            ig.igEnd();
+            ig.igRender();
+        }
+    }.run;
+
+    // establish window hover
+    step(&editor, canvas, .{ .x = 400, .y = 300 }, null, false, false);
+    const start = editor.panValue();
+
+    // ctrl+left drag pans
+    step(&editor, canvas, .{ .x = 400, .y = 300 }, ig.ImGuiMouseButton_Left, true, true);
+    step(&editor, canvas, .{ .x = 430, .y = 310 }, ig.ImGuiMouseButton_Left, true, true);
+    const after_ctrl = editor.panValue();
+    try std.testing.expectApproxEqAbs(start.x + 30, after_ctrl.x, 0.01);
+    try std.testing.expectApproxEqAbs(start.y + 10, after_ctrl.y, 0.01);
+    step(&editor, canvas, .{ .x = 430, .y = 310 }, ig.ImGuiMouseButton_Left, false, false);
+
+    // middle drag pans too
+    step(&editor, canvas, .{ .x = 400, .y = 300 }, ig.ImGuiMouseButton_Middle, true, false);
+    step(&editor, canvas, .{ .x = 380, .y = 290 }, ig.ImGuiMouseButton_Middle, true, false);
+    const after_middle = editor.panValue();
+    try std.testing.expectApproxEqAbs(after_ctrl.x - 20, after_middle.x, 0.01);
+    try std.testing.expectApproxEqAbs(after_ctrl.y - 10, after_middle.y, 0.01);
 }

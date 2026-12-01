@@ -129,7 +129,7 @@ pub const Darkroom = struct {
             ig.igSameLineEx(0, 16);
             if (ig.igButton("Fit")) self.graph.requestFit();
             ig.igSameLineEx(0, 12);
-            ig.igTextDisabled("%s", "drag a pin to connect, Delete removes, scroll pans, cmd/ctrl+scroll zooms");
+            ig.igTextDisabled("%s", "drag a pin to connect, Delete removes, scroll zooms, ctrl/middle-drag pans, shift+click adds");
         }
     }
 
@@ -215,7 +215,7 @@ pub const Darkroom = struct {
                 }
             },
             .MOUSE_SCROLL => {
-                const factor = std.math.pow(f32, 1.1, -e.scroll_y);
+                const factor = std.math.pow(f32, 1.1, e.scroll_y);
                 self.last_zoom = self.zoom;
                 self.zoom = std.math.clamp(self.zoom * factor, 0.05, 64.0);
 

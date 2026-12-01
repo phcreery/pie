@@ -67,7 +67,7 @@ pub const ShaderMap = std.HashMap(
     std.hash_map.default_max_load_percentage,
 );
 
-pub fn compile(gpu: *GPU, shader_source: ShaderSource) !Self {
+pub fn compile(allocator: std.mem.Allocator, gpu: *GPU, shader_source: ShaderSource) !Self {
     slog.debug("Compiling shader", .{});
     const shader_module = switch (shader_source) {
         .wgsl => |code| try gpu.device.createShaderModule(.{ .wgsl = code }),
@@ -78,7 +78,7 @@ pub fn compile(gpu: *GPU, shader_source: ShaderSource) !Self {
             // be 1-byte aligned (@embedFile guarantees no more, and file reads
             // can return unaligned buffers), so copy into aligned memory that
             // lives for the duration of this call.
-            const words = std.heap.page_allocator.alloc(u32, code.len / @sizeOf(u32)) catch return error.OutOfMemory;
+            const words = try allocator.alloc(u32, code.len / @sizeOf(u32));
             defer std.heap.page_allocator.free(words);
             @memcpy(std.mem.sliceAsBytes(words), code);
             break :blk try gpu.device.createShaderModule(.{
