@@ -38,10 +38,7 @@ pub fn init(
             .file => unreachable,
             .string => |code| code,
         } },
-        .spirv => |src| gpu.ShaderSource{ .spirv = switch (src) {
-            .file => unreachable,
-            .string => |code| code,
-        } },
+        .spirv => |src| gpu.ShaderSource{ .spirv = src },
         .glsl => |src| gpu.ShaderSource{ .glsl = switch (src) {
             .file => unreachable,
             .string => |code| code,

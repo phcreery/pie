@@ -420,15 +420,6 @@ pub fn build(b: *Build) !void { // $ls root_id 0
     // Force the test runner to wait until everything is installed in zig-out/
     // integration_test_step.dependOn(b.getInstallStep());
 
-    // from here on different handling for native vs wasm builds
-    // if (target.result.cpu.arch.isWasm()) {
-    //     try buildWasm(b, .{
-    //         .mod_main = mod_app,
-    //         .dep_sokol = dep_sokol,
-    //         .dep_cimgui = dep_cimgui,
-    //         .cimgui_clib_name = cimgui_conf.clib_name,
-    //     });
-    // } else {
     try buildNative(b, mod_app);
 
     // This is where the interesting part begins.
@@ -464,52 +455,4 @@ fn buildNative(b: *Build, mod: *Build.Module) !void {
     exe_step.dependOn(&run_cmd.step);
 }
 
-const BuildWasmOptions = struct {
-    mod_main: *Build.Module,
-    dep_sokol: *Build.Dependency,
-    dep_cimgui: *Build.Dependency,
-    cimgui_clib_name: []const u8,
-};
-
 // https://github.com/floooh/sokol-zig-imgui-sample/blob/main/build.zig
-fn buildWasm(b: *Build, opts: BuildWasmOptions) !void {
-    // build the main file into a library, this is because the WASM 'exe'
-    // needs to be linked in a separate build step with the Emscripten linker
-    const demo = b.addLibrary(.{
-        .name = "demo",
-        .root_module = opts.mod_main,
-    });
-
-    // get the Emscripten SDK dependency from the sokol dependency
-    const dep_emsdk = opts.dep_sokol.builder.dependency("emsdk", .{});
-
-    // need to inject the Emscripten system header include path into
-    // the cimgui C library otherwise the C/C++ code won't find
-    // C stdlib headers
-    const emsdk_incl_path = dep_emsdk.path("upstream/emscripten/cache/sysroot/include");
-    opts.dep_cimgui.artifact(opts.cimgui_clib_name).root_module.addSystemIncludePath(emsdk_incl_path);
-
-    // all C libraries need to depend on the sokol library, when building for
-    // WASM this makes sure that the Emscripten SDK has been setup before
-    // C compilation is attempted (since the sokol C library depends on the
-    // Emscripten SDK setup step)
-    opts.dep_cimgui.artifact(opts.cimgui_clib_name).step.dependOn(&opts.dep_sokol.artifact("sokol_clib").step);
-
-    // create a build step which invokes the Emscripten linker
-    const link_step = try sokol.emLinkStep(b, .{
-        .lib_main = demo,
-        .target = opts.mod_main.resolved_target.?,
-        .optimize = opts.mod_main.optimize.?,
-        .emsdk = dep_emsdk,
-        .use_webgl2 = true,
-        .use_emmalloc = true,
-        .use_filesystem = false,
-        .shell_file_path = b.path("src/web/shell.html"),
-    });
-    // attach to default target
-    b.getInstallStep().dependOn(&link_step.step);
-    // ...and a special run step to start the web build output via 'emrun'
-    const run = sokol.emRunStep(b, .{ .name = "pie", .emsdk = dep_emsdk });
-    run.step.dependOn(&link_step.step);
-    b.step("run", "Run pie").dependOn(&run.step);
-}

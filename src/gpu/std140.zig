@@ -1,5 +1,4 @@
 //! This file packs CPU data for the GPU. It uses the std140 and std430 rules.
-//! It uses only `std`.
 //!
 //! `layoutStruct` writes the bytes. `GpuStruct` makes the matching extern
 //! struct for a shader. The offsets are the same. A compile-time check

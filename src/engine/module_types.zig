@@ -45,7 +45,7 @@ pub const ShaderLanguage = enum {
 // uhh, this is duplicate....
 pub const ShaderLanguageSource = union(ShaderLanguage) {
     wgsl: ShaderSource,
-    spirv: ShaderSource,
+    spirv: []const u8,
     glsl: ShaderSource,
 };
 

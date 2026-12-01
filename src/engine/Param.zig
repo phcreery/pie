@@ -166,6 +166,7 @@ pub fn writeBytes(self: Self, buf: []u8) void {
     }
 }
 
+// similar to layoutStruct in std140.zig
 pub fn layoutTaggedUnion(maybe_buf: ?[]u8, tu: []Self) !usize {
     var i: usize = 0;
     if (tu.len == 0) {

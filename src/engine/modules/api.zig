@@ -154,10 +154,7 @@ fn resolveShader(comptime declared: ShaderLanguageSource) ShaderLanguageSource {
             .file => |path| .{ .string = @embedFile(path) },
             .string => |code| .{ .string = code },
         } },
-        .spirv => |src| .{ .spirv = switch (src) {
-            .file => |path| .{ .string = @embedFile(path) },
-            .string => |code| .{ .string = code },
-        } },
+        .spirv => |path| .{ .spirv = @embedFile(path) },
         .glsl => |src| .{ .glsl = switch (src) {
             .file => |path| .{ .string = @embedFile(path) },
             .string => |code| .{ .string = code },

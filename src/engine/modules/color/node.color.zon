@@ -1,7 +1,7 @@
 .{
     .name = "color",
     .type = .compute,
-    .shader = .{ .spirv = .{ .file = "node.color.zig.spv.embed" } },
+    .shader = .{ .spirv = "node.color.zig.spv.embed" },
     .sockets = .{
         .{ .name = "input", .access = .read, .resource = .rgba, .datatype = .f16 },
         .{ .name = "output", .access = .write, .resource = .rgba, .datatype = .f16 },

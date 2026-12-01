@@ -56,22 +56,22 @@ pub fn compileAndEmbedModuleSpirVShader(
     optimize: std.builtin.OptimizeMode,
     mod: *std.Build.Module,
     module_name: []const u8,
-    file_name: []const u8,
+    input_file_name: []const u8,
     embed_name: []const u8,
     imports: []const std.Build.Module.Import,
     patcher: *std.Build.Step.Compile,
 ) !void {
     var buffer: [64]u8 = undefined;
-    const file_path_str = try std.fmt.bufPrint(&buffer, "src/engine/modules/{s}/{s}", .{ module_name, file_name });
+    const file_path_str = try std.fmt.bufPrint(&buffer, "src/engine/modules/{s}/{s}", .{ module_name, input_file_name });
     const file_name_path = b.path(file_path_str);
     const spv = compileZigToSpirv(
         b,
         optimize,
-        file_name,
+        input_file_name,
         file_name_path,
         imports,
     );
-    const spv_patched = try patchSpirvForNaga(b, patcher, spv, file_name);
+    const spv_patched = try patchSpirvForNaga(b, patcher, spv, input_file_name);
     mod.addAnonymousImport(embed_name, .{ .root_source_file = spv_patched });
 }
 
@@ -93,27 +93,15 @@ pub fn compileAndEmbedZigSpirVModules(
         // .use_llvm = false,
     });
     inline for (modules) |m| {
-        if (@hasField(@TypeOf(m), "zig_shader")) {
-            try compileAndEmbedModuleSpirVShader(
-                b,
-                optimize,
-                mod,
-                m.name,
-                m.zig_shader,
-                m.zig_shader ++ ".spv.embed",
-                imports,
-                patcher,
-            );
-        }
         if (@hasField(@TypeOf(m), "zig_shaders")) {
-            inline for (m.zig_shaders) |shader| {
+            inline for (m.zig_shaders) |shader_name| {
                 try compileAndEmbedModuleSpirVShader(
                     b,
                     optimize,
                     mod,
                     m.name,
-                    shader,
-                    shader ++ ".spv.embed",
+                    shader_name,
+                    shader_name ++ ".spv.embed",
                     imports,
                     patcher,
                 );
