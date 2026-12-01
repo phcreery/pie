@@ -167,40 +167,39 @@ fn isVectorForm(comptime T: type) bool {
     };
 }
 
-fn unsupported(comptime T: type, comptime context: []const u8) noreturn {
-    @compileError(context ++ ": unsupported type '" ++ @typeName(T) ++ "'");
-}
-
 /// Classify `T` by shape. The header table defines the supported shapes.
-fn kindOf(comptime T: type, comptime context: []const u8) Kind {
+fn kindOf(comptime T: type) Kind {
     return switch (@typeInfo(T)) {
         .int, .float => blk: {
-            if (scalarLayout(T) == null) unsupported(T, context);
+            if (scalarLayout(T) == null) @compileError("std140 unsupported type '" ++ @typeName(T) ++ "'");
             break :blk .{ .scalar = T };
         },
         .@"enum" => |e| blk: {
-            if (scalarLayout(e.tag_type) == null) unsupported(T, context);
+            if (scalarLayout(e.tag_type) == null) @compileError("std140 unsupported type '" ++ @typeName(T) ++ "'");
             break :blk .{ .scalar = e.tag_type };
         },
-        .array, .@"struct" => if (vecOf(T)) |v|
-            .{ .vec = v }
-        else if (matOf(T)) |m|
-            .{ .mat = m }
-        else
-            unsupported(T, context),
-        else => unsupported(T, context),
+        .array, .@"struct" => blk: {
+            if (vecOf(T)) |v| {
+                break :blk .{ .vec = v };
+            } else if (matOf(T)) |m| {
+                break :blk .{ .mat = m };
+            } else {
+                @compileError("std140 unsupported type '" ++ @typeName(T) ++ "'");
+            }
+        },
+        else => @compileError("std140 unsupported type '" ++ @typeName(T) ++ "'"),
     };
 }
 
 /// Byte size `layoutStruct` advances for a value of type `T`.
 pub fn size(comptime T: type) usize {
-    const kind = comptime kindOf(T, "std140.size");
+    const kind = comptime kindOf(T);
     return kind.layout().size;
 }
 
 /// Byte alignment `layoutStruct` gives a value of type `T`.
 pub fn alignment(comptime T: type) usize {
-    const kind = comptime kindOf(T, "std140.alignment");
+    const kind = comptime kindOf(T);
     return kind.layout().alignment;
 }
 
@@ -261,7 +260,7 @@ pub fn writeBytes(buf: []u8, item: anytype) void {
         writeScalar(buf, @backingInt(item));
         return;
     }
-    const kind = comptime kindOf(T, "std140.writeBytes");
+    const kind = comptime kindOf(T);
     switch (kind) {
         .scalar => writeScalar(buf, item),
         .vec => |v| {

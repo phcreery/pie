@@ -6,23 +6,21 @@ pub const math = @import("math");
 pub const ROI = gpu.ROI;
 pub const CFA = @import("../CFA.zig");
 
-const ModuleApi = @import("../module_types.zig");
-pub const ShaderTypeEnum = ModuleApi.ShaderTypeEnum;
-pub const ShaderSource = ModuleApi.ShaderSource;
-pub const ShaderLanguage = ModuleApi.ShaderLanguage;
-pub const ShaderLanguageSource = ModuleApi.ShaderLanguageSource;
-pub const Resource = ModuleApi.Resource;
-pub const DataType = ModuleApi.DataType;
-pub const NodeType = ModuleApi.NodeType;
-pub const NodeDesc = ModuleApi.NodeDesc;
-pub const Sockets = ModuleApi.Sockets;
-pub const SocketType = ModuleApi.SocketType;
-pub const SocketDesc = ModuleApi.SocketDesc;
-pub const ParamType = ModuleApi.ParamType;
-pub const ParamDesc = ModuleApi.ParamDesc;
-pub const ModuleType = ModuleApi.ModuleType;
-pub const ModuleDesc = ModuleApi.ModuleDesc;
-pub const MAX_SOCKETS = ModuleApi.MAX_SOCKETS;
+const ModuleTypes = @import("../module_types.zig");
+pub const ShaderTypeEnum = ModuleTypes.ShaderTypeEnum;
+pub const ShaderSource = ModuleTypes.ShaderSource;
+pub const ShaderLanguage = ModuleTypes.ShaderLanguage;
+pub const ShaderLanguageSource = ModuleTypes.ShaderLanguageSource;
+pub const NodeType = ModuleTypes.NodeType;
+pub const NodeDesc = ModuleTypes.NodeDesc;
+pub const Sockets = ModuleTypes.Sockets;
+pub const SocketType = ModuleTypes.SocketType;
+pub const SocketDesc = ModuleTypes.SocketDesc;
+pub const ParamType = ModuleTypes.ParamType;
+pub const ParamDesc = ModuleTypes.ParamDesc;
+pub const ModuleType = ModuleTypes.ModuleType;
+pub const ModuleDesc = ModuleTypes.ModuleDesc;
+pub const MAX_SOCKETS = ModuleTypes.MAX_SOCKETS;
 
 const ui = @import("../ui.zig");
 pub const ParamUI = ui.ParamUI;
@@ -42,8 +40,8 @@ pub const Connector = @import("../Connector.zig");
 pub const Param = @import("../Param.zig");
 pub const HistoryConfig = @import("../histlist.zig").HistoryConfig;
 
-pub const ImgParams = ModuleApi.ImgParams;
-pub const ImgParamsGpu = ModuleApi.ImgParamsGpu;
+pub const ImgParams = ModuleTypes.ImgParams;
+pub const ImgParamsGpu = ModuleTypes.ImgParamsGpu;
 
 comptime {
     std.debug.assert(gpu.MAX_BINDINGS == MAX_SOCKETS);
