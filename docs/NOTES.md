@@ -123,6 +123,11 @@
   - https://github.com/Accustomer/CUDA-ORB
   - https://github.com/deepanshut041/feature-detection/blob/master/orb/README.md
 
+## spektrafilm
+
+- https://piratenpanda.github.io/spektrafilm-stock-repo/
+  - https://github.com/piratenpanda/spektrafilm-stock-repo
+
 ## Misc
 
 - https://github.com/phcreery/hdr-imaging
