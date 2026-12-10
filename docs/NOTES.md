@@ -152,6 +152,11 @@
 - https://github.com/fizzyedit/fizzy
   - https://github.com/david-vanderson/dvui
 - https://github.com/graphl-tech/dvui-node-graph
+- https://github.com/zig-gamedev/zgui
+  - has plots, knobs, node graph,
+  - https://github.com/thedmd/imgui-node-editor/issues/336
+- https://github.com/pthom/imgui-node-editor/
+  - https://imgui-bundle.pages.dev/explorer/#demo/demo_node_editor_image_pipeline
 
 ## Zig
 
