@@ -151,6 +151,7 @@
 - https://github.com/vercel-labs/native
 - https://github.com/fizzyedit/fizzy
   - https://github.com/david-vanderson/dvui
+- https://github.com/graphl-tech/dvui-node-graph
 
 ## Zig
 
