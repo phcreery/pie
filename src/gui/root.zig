@@ -27,7 +27,7 @@ pub const GUI = struct {
         return .{
             .allocator = allocator,
             .io = io,
-            .darkroom = Darkroom.init(allocator),
+            .darkroom = try Darkroom.init(allocator),
         };
     }
 

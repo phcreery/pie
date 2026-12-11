@@ -118,6 +118,39 @@ pub fn build(b: *Build) !void { // $ls root_id 0
         },
     });
 
+    // NODE EDITOR (pthom/imgui-node-editor + C shim)
+    const mod_node_editor = b.createModule(.{
+        .root_source_file = b.path("src/node_editor/root.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+
+    const mod_node_editor_clib = b.createModule(.{
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+        .link_libcpp = true,
+    });
+    mod_node_editor_clib.addIncludePath(dep_cimgui.path(cimgui_conf.include_dir));
+    mod_node_editor_clib.addIncludePath(b.path("third_party/imgui-node-editor"));
+    mod_node_editor_clib.addCSourceFiles(.{
+        .files = &.{
+            "src/node_editor/shim.cpp",
+            "third_party/imgui-node-editor/imgui_node_editor.cpp",
+            "third_party/imgui-node-editor/imgui_node_editor_api.cpp",
+            "third_party/imgui-node-editor/imgui_canvas.cpp",
+            "third_party/imgui-node-editor/crude_json.cpp",
+        },
+        .flags = &.{ "-std=c++14", "-fno-exceptions", "-fno-rtti" },
+    });
+    const node_editor_clib = b.addLibrary(.{
+        .name = "node_editor_clib",
+        .root_module = mod_node_editor_clib,
+        .linkage = .static,
+    });
+    mod_node_editor.linkLibrary(node_editor_clib);
+    mod_node_editor.linkLibrary(dep_cimgui.artifact(cimgui_conf.clib_name));
+
     // COLONCONFIG MODULE
     const mod_colonconfig = b.createModule(.{
         .root_source_file = b.path("src/colonconfig/root.zig"),
@@ -275,6 +308,7 @@ pub fn build(b: *Build) !void { // $ls root_id 0
             .{ .name = "session", .module = mod_session },
             .{ .name = "pie", .module = mod_pie },
             .{ .name = "imnodes", .module = mod_imnodes },
+            .{ .name = "node_editor", .module = mod_node_editor },
             .{ .name = cimgui_conf.module_name, .module = dep_cimgui.module(cimgui_conf.module_name) },
             .{ .name = "sokol", .module = dep_sokol.module("sokol") },
         },

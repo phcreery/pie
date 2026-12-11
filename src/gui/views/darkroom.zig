@@ -49,8 +49,8 @@ pub const Darkroom = struct {
     /// region the node graph draws into, imgui logical units
     graph_rect: session.Rect = .{},
 
-    pub fn init(allocator: std.mem.Allocator) Darkroom {
-        return .{ .graph = GraphView.init(allocator) };
+    pub fn init(allocator: std.mem.Allocator) !Darkroom {
+        return .{ .graph = try GraphView.init(allocator) };
     }
 
     pub fn deinit(self: *Darkroom) void {
