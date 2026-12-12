@@ -15,8 +15,20 @@ const ig = @import("cimgui");
 const session = @import("session");
 const pie = @import("pie");
 const imnodes = @import("imnodes");
+const param_controls = @import("../components/param_controls.zig");
 
 const slog = std.log.scoped(.graph);
+
+const BodyCtx = struct {
+    s: *session.Session,
+    handle: pie.pipeline.ModuleHandle,
+};
+
+fn drawBody(ctx_ptr: *anyopaque, frame: imnodes.BodyFrame) void {
+    const ctx: *BodyCtx = @ptrCast(@alignCast(ctx_ptr));
+    const mod = ctx.s.pipeline.module_pool.getPtr(ctx.handle) catch return;
+    param_controls.drawModule(ctx.s, ctx.handle, mod, .node, frame.editor);
+}
 
 pub const GraphView = struct {
     allocator: std.mem.Allocator,
@@ -26,7 +38,8 @@ pub const GraphView = struct {
     needs_fit: bool = false,
     depth: std.AutoHashMapUnmanaged(pie.pipeline.ModuleHandle, u32) = .empty,
     visiting: std.AutoHashMapUnmanaged(pie.pipeline.ModuleHandle, void) = .empty,
-    slots: std.AutoHashMapUnmanaged(u32, u32) = .empty,
+    /// Next free y, in graph units, for each depth column.
+    slots: std.AutoHashMapUnmanaged(u32, f32) = .empty,
     /// Module ids whose initial position this view has already assigned.
     placed: std.AutoHashMapUnmanaged(u64, void) = .empty,
 
@@ -102,7 +115,7 @@ pub const GraphView = struct {
             .connect => |request| self.connect(s, request),
             .disconnect => |pin| self.disconnectInput(s, pin),
         };
-        if (self.editor.isCanvasHovered() and ig.igIsKeyPressed(ig.ImGuiKey_Delete)) self.deleteSelection(s);
+        if (self.editor.isCanvasHovered() and !ig.igIsAnyItemActive() and ig.igIsKeyPressed(ig.ImGuiKey_Delete)) self.deleteSelection(s);
     }
 
     // ------------------------------------------------------------------
@@ -156,6 +169,15 @@ pub const GraphView = struct {
                 }
             }
 
+            // parameters the module exposes become a body of widgets below
+            // the socket rows; the declared height keeps links and fit stable
+            const body_rows = param_controls.moduleRows(mod);
+            const body_h = if (body_rows.total() > 0)
+                self.editor.bodyHeightFor(body_rows.text, body_rows.frame)
+            else
+                0;
+            var body_ctx = BodyCtx{ .s = s, .handle = entry.handle };
+
             const pos = self.editor.node(.{
                 .id = entry.handle.id,
                 .pos = .{ .x = mod.x, .y = mod.y },
@@ -163,6 +185,11 @@ pub const GraphView = struct {
                 .inputs = inputs[0..input_count],
                 .outputs = outputs[0..output_count],
                 .disabled = !mod.flags.enabled,
+                .body = if (body_h > 0) .{
+                    .ctx = @ptrCast(&body_ctx),
+                    .draw = drawBody,
+                    .height = body_h,
+                } else null,
             });
 
             if (pos.x != mod.x or pos.y != mod.y) {
@@ -331,14 +358,17 @@ pub const GraphView = struct {
         var it = s.pipeline.module_pool.liveHandles();
         while (it.next()) |handle| _ = try self.moduleDepth(s, handle);
 
-        // reserve the vertical slots already taken by placed nodes
+        // reserve the vertical space already taken by placed nodes; node
+        // bodies make heights variable, so columns track a y cursor instead
+        // of a fixed slot pitch
         it = s.pipeline.module_pool.liveHandles();
         while (it.next()) |handle| {
             if (!self.placed.contains(handle.id)) continue;
+            const mod = s.pipeline.module_pool.getPtr(handle) catch continue;
             const depth = self.depth.get(handle) orelse 0;
-            const slot_gop = try self.slots.getOrPut(self.allocator, depth);
-            if (!slot_gop.found_existing) slot_gop.value_ptr.* = 0;
-            slot_gop.value_ptr.* += 1;
+            const cursor = try self.slots.getOrPut(self.allocator, depth);
+            if (!cursor.found_existing) cursor.value_ptr.* = 40.0;
+            cursor.value_ptr.* = @max(cursor.value_ptr.*, mod.y + self.nodeHeightEstimate(mod) + 40.0);
         }
 
         it = s.pipeline.module_pool.liveHandles();
@@ -347,16 +377,42 @@ pub const GraphView = struct {
             if (self.placed.contains(handle.id)) continue;
 
             const depth = self.depth.get(handle) orelse 0;
-            const slot_gop = try self.slots.getOrPut(self.allocator, depth);
-            if (!slot_gop.found_existing) slot_gop.value_ptr.* = 0;
-            const slot = slot_gop.value_ptr.*;
-            slot_gop.value_ptr.* += 1;
+            const cursor = try self.slots.getOrPut(self.allocator, depth);
+            if (!cursor.found_existing) cursor.value_ptr.* = 40.0;
+            const y = cursor.value_ptr.*;
+            cursor.value_ptr.* = y + self.nodeHeightEstimate(mod) + 40.0;
 
             mod.x = 40.0 + @as(f32, @floatFromInt(depth)) * (self.editor.style.node_width + 70.0);
-            mod.y = 40.0 + @as(f32, @floatFromInt(slot)) * 150.0;
+            mod.y = y;
             try self.placed.put(self.allocator, handle.id, {});
             self.needs_fit = true;
         }
+    }
+
+    /// Card height the node editor will give a module, before it is submitted.
+    /// Mirrors `Editor.nodeSize` so the initial placement leaves room for the
+    /// parameter body.
+    fn nodeHeightEstimate(self: *GraphView, mod: *const pie.api.Module) f32 {
+        const font = ig.igGetFontSize();
+        const st = self.editor.style;
+        var input_count: usize = 0;
+        var output_count: usize = 0;
+        for (mod.sockets) |maybe_socket| {
+            const socket = maybe_socket orelse continue;
+            switch (socket.type.direction()) {
+                .input => input_count += 1,
+                .output => output_count += 1,
+            }
+        }
+        const rows = @max(input_count, output_count);
+        var height = (font + st.node_padding) + st.node_padding +
+            @as(f32, @floatFromInt(rows)) * (font + st.row_gap) + st.node_padding;
+
+        const body_rows = param_controls.moduleRows(mod);
+        if (body_rows.total() > 0) {
+            height += self.editor.bodyHeightFor(body_rows.text, body_rows.frame) + st.node_padding;
+        }
+        return height;
     }
 
     fn moduleDepth(self: *GraphView, s: *session.Session, handle: pie.pipeline.ModuleHandle) !u32 {

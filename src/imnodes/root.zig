@@ -9,13 +9,17 @@
 //! - node and socket ids are `u64`/`u16`, so the engine's generational
 //!   handles can be used directly.
 //!
-//! Features: panning, cursor-anchored zoom, grid, node drag (moving the whole
-//! selection), box selection with a live preview,
-//! link dragging with creation events, picking up a connected input's link by
-//! its end (rewire or drop on the canvas to remove it), link selection, hover
-//! queries, per-editor pan/zoom. Node bodies are drawn from a fixed layout
-//! (title + socket rows); embedding arbitrary ImGui widgets inside nodes is
-//! not supported yet.
+//! Features: panning, continuous cursor-anchored zoom, grid, node drag (moving
+//! the whole selection), box selection with a live preview, link dragging with
+//! creation events, picking up a connected input's link by its end (rewire or
+//! drop on the canvas to remove it), link selection, hover queries, per-editor
+//! pan/zoom. The canvas draws in graph units and scales the draw list once at
+//! the end, so text and widget metrics scale together. Nodes are drawn from a
+//! fixed layout (title + socket rows) plus an optional body: arbitrary ImGui
+//! widgets submitted between the socket rows and the card's bottom edge. Body
+//! widgets are regular items in the editor window, so they take input before
+//! the canvas gestures; popups can leave and re-enter graph space with
+//! `suspend`/`resume`.
 //!
 //! The caller draws inside a window; `begin` uses the window's draw list and
 //! clips to the supplied canvas rect.
@@ -23,6 +27,10 @@
 const std = @import("std");
 const ig = @import("cimgui");
 const geom = @import("geom.zig");
+
+// internal Dear ImGui entry points used to match glyph rasterization to the
+// scaled draw list; only valid when the backend reports RendererHasTextures.
+extern fn igSetFontRasterizerDensity(f32) void;
 
 pub const Vec2 = geom.Vec2;
 pub const Rect = geom.Rect;
@@ -46,6 +54,34 @@ pub const Pin = struct {
     label: []const u8 = "",
 };
 
+/// Geometry passed to a node body renderer.
+pub const BodyFrame = struct {
+    id: u64,
+    /// The editor whose canvas space is active while the body draws.
+    editor: *Editor,
+    /// Body content rect in graph units.
+    rect: Rect,
+    /// The same rect in screen pixels (pan and zoom applied).
+    screen: Rect,
+    /// Base font size; the draw list is scaled, so layout stays in these units.
+    font_size: f32,
+    zoom: f32,
+};
+
+/// ImGui widgets drawn inside a node, below its socket rows.
+///
+/// The editor sets the cursor, item width and a body clip rect in graph units,
+/// pushes an id for the node and wraps disabled nodes before calling `draw`.
+/// Anything the callback submits is a normal item in the editor window, so it
+/// resolves hover and clicks before canvas gestures; the whole draw list is
+/// scaled when the frame ends.
+pub const Body = struct {
+    ctx: *anyopaque,
+    draw: *const fn (ctx: *anyopaque, frame: BodyFrame) void,
+    /// Declared content height in graph units. Content is clipped to it.
+    height: f32 = 0,
+};
+
 /// A node submitted for this frame.
 pub const NodeDesc = struct {
     id: u64,
@@ -54,6 +90,7 @@ pub const NodeDesc = struct {
     inputs: []const Pin = &.{},
     outputs: []const Pin = &.{},
     disabled: bool = false,
+    body: ?Body = null,
 };
 
 /// A directed link, output pin -> input pin.
@@ -128,9 +165,14 @@ pub const Style = struct {
     zoom_speed: f32 = 0.15,
 };
 
+/// Number of style vars pushed around a node body when the canvas is not at
+/// 1:1 (padding and spacing scale with zoom, matching the scaled font).
+const body_style_var_count = 7;
+
 const NodeState = struct {
     z: u64 = 0,
     rect: Rect = .{},
+    body_rect: Rect = .{},
     last_seen: u64 = 0,
     selected: bool = false,
     hovered: bool = false,
@@ -168,12 +210,20 @@ const Interaction = union(enum) {
     },
 };
 
+const IoState = struct {
+    mouse_pos: ig.ImVec2,
+    mouse_pos_prev: ig.ImVec2,
+    mouse_delta: ig.ImVec2,
+    clicked_pos: [5]ig.ImVec2,
+};
+
 pub const Editor = struct {
     allocator: std.mem.Allocator,
     style: Style = .{},
     pan: Vec2 = .{},
     /// Screen pixels per graph unit. Node positions, sizes and pins are graph
-    /// units; everything drawn and hit-tested is converted through `zoom`.
+    /// units; the canvas draws in graph space and scales the draw list at the
+    /// end of the frame.
     zoom: f32 = 1,
 
     nodes: std.AutoHashMapUnmanaged(u64, NodeState) = .empty,
@@ -191,6 +241,18 @@ pub const Editor = struct {
     canvas: Rect = .{},
     mouse: Vec2 = .{},
     window_hovered: bool = false,
+    /// Visible canvas rect in graph units while the canvas space is active.
+    local_canvas: Rect = .{},
+    in_local_space: bool = false,
+    suspended: bool = false,
+    segment_vtx_start: c_int = 0,
+    segment_cmd_start: c_int = 0,
+    clip_base: c_int = 0,
+    io_state: IoState = undefined,
+    io_saved: bool = false,
+    fringe_saved: f32 = 1,
+    saved_clips: [16]ig.ImVec4 = undefined,
+    saved_clip_count: usize = 0,
 
     interaction: Interaction = .none,
     hovered_pin: ?PinRef = null,
@@ -244,15 +306,16 @@ pub const Editor = struct {
 
         self.window_hovered = ig.igIsWindowHovered(ig.ImGuiHoveredFlags_None);
 
-        // the wheel zooms around the cursor; panning is a drag gesture
-        if (self.window_hovered and io.*.MouseWheel != 0) {
+        // the wheel zooms continuously around the cursor; panning is a drag
+        // gesture. A widget being edited (text field, slider) keeps the wheel
+        // for itself.
+        if (self.window_hovered and io.*.MouseWheel != 0 and !ig.igIsAnyItemActive()) {
             self.zoomAt(self.mouse, io.*.MouseWheel);
         }
 
+        self.enterLocalSpace();
         const dl = ig.igGetWindowDrawList();
-        ig.ImDrawList_PushClipRect(dl, toIm(canvas.min), toIm(canvas.max), true);
-
-        ig.ImDrawList_AddRectFilled(dl, toIm(canvas.min), toIm(canvas.max), col(self.style.background));
+        ig.ImDrawList_AddRectFilled(dl, toIm(self.local_canvas.min), toIm(self.local_canvas.max), col(self.style.background));
         self.drawGrid(dl);
         self.drawLinks(dl);
         self.suppress_link = null;
@@ -277,8 +340,9 @@ pub const Editor = struct {
         const additive = io.*.KeyShift;
         const pan = io.*.KeyCtrl or io.*.KeySuper;
 
-        // start an interaction
-        if (std.meta.activeTag(self.interaction) == .none and can_hover) {
+        // start an interaction, unless a body widget owns the mouse
+        const ui_busy = ig.igIsAnyItemHovered() or ig.igIsAnyItemActive();
+        if (std.meta.activeTag(self.interaction) == .none and can_hover and !ui_busy) {
             if (middle_clicked or (left_clicked and pan)) {
                 self.interaction = .panning;
             } else if (left_clicked) {
@@ -369,7 +433,7 @@ pub const Editor = struct {
         std.mem.swap(std.ArrayList(FrameLink), &self.prev_links, &self.frame_links);
         self.frame_links.clearRetainingCapacity();
 
-        ig.ImDrawList_PopClipRect(dl);
+        self.leaveLocalSpace();
     }
 
     // ------------------------------------------------------------------
@@ -389,7 +453,7 @@ pub const Editor = struct {
                 const selected = if (self.nodes.get(desc.id)) |state| state.selected else false;
                 if (desc.id == dragged or selected) {
                     const io = ig.igGetIO();
-                    pos = pos.add(fromIm(io.*.MouseDelta).scale(1.0 / self.zoom));
+                    pos = pos.add(fromIm(io.*.MouseDelta));
                 }
             },
             else => {},
@@ -405,17 +469,32 @@ pub const Editor = struct {
         state.hovered = self.last_node != null and self.last_node.? == desc.id;
 
         const font = ig.igGetFontSize();
+        const rows = @max(desc.inputs.len, desc.outputs.len);
         const size = self.nodeSize(desc, font);
         state.rect = Rect.fromPosSize(pos, size);
         self.registerPins(desc, pos, size, font);
 
-        const screen = Rect.fromPosSize(self.toScreen(pos), size.scale(self.zoom));
-        if (!screen.overlaps(self.canvas)) return pos;
+        // the body starts where the socket rows end; its height was included in
+        // `nodeSize`, so the card and the gesture rects cover it
+        const pad_g = self.style.node_padding;
+        const body_top_g = pos.y + font + pad_g + pad_g +
+            @as(f32, @floatFromInt(rows)) * (font + self.style.row_gap) + pad_g;
+        const has_body = desc.body != null and desc.body.?.height > 0;
+        state.body_rect = if (has_body)
+            Rect.fromPosSize(
+                .{ .x = pos.x + pad_g, .y = body_top_g },
+                .{ .x = size.x - 2.0 * pad_g, .y = desc.body.?.height },
+            )
+        else
+            .{};
+
+        if (!state.rect.overlaps(self.local_canvas)) return pos;
 
         const dl = ig.igGetWindowDrawList();
-        const pad = self.style.node_padding * self.zoom;
-        const title_h = (font + self.style.node_padding) * self.zoom;
-        const rounding = self.nodeRounding() * self.zoom;
+        const rect = state.rect;
+        const pad = self.style.node_padding;
+        const title_h = font + self.style.node_padding;
+        const rounding = self.nodeRounding();
 
         // box selection commits on release; highlight the nodes the box covers
         // now so the drag previews its outcome
@@ -434,59 +513,52 @@ pub const Editor = struct {
             self.style.title_bg;
         const outline = if (selected) self.style.node_outline_selected else self.style.node_outline;
 
-        ig.ImDrawList_AddRectFilledEx(dl, toIm(screen.min), toIm(screen.max), col(bg), rounding, ig.ImDrawFlags_RoundCornersAll);
+        ig.ImDrawList_AddRectFilledEx(dl, toIm(rect.min), toIm(rect.max), col(bg), rounding, ig.ImDrawFlags_RoundCornersAll);
         ig.ImDrawList_AddRectFilledEx(
             dl,
-            toIm(screen.min),
-            toIm(.{ .x = screen.max.x, .y = screen.min.y + title_h }),
+            toIm(rect.min),
+            toIm(.{ .x = rect.max.x, .y = rect.min.y + title_h }),
             col(title_bg),
             rounding,
             ig.ImDrawFlags_RoundCornersTop,
         );
-        ig.ImDrawList_AddRectEx(dl, toIm(screen.min), toIm(screen.max), col(outline), rounding, 1.0, ig.ImDrawFlags_RoundCornersAll);
+        ig.ImDrawList_AddRectEx(dl, toIm(rect.min), toIm(rect.max), col(outline), rounding, 1.0, ig.ImDrawFlags_RoundCornersAll);
 
         // labels are clipped to the node so long names cannot spill over
-        ig.ImDrawList_PushClipRect(dl, toIm(screen.min), toIm(screen.max), true);
-
-        // draw the body text at the zoomed size; positions and text metrics
-        // must come from the same scaled font
-        const font_base = ig.igGetStyle().*.FontSizeBase;
-        const scale_font = self.zoom != 1.0;
-        if (scale_font) ig.igPushFontFloat(null, font_base * self.zoom);
-        defer if (scale_font) ig.igPopFont();
+        ig.ImDrawList_PushClipRect(dl, toIm(rect.min), toIm(rect.max), true);
 
         var buf: [128]u8 = undefined;
         const title = zstr(&buf, desc.title);
         const title_size = ig.igCalcTextSize(title.ptr);
         ig.ImDrawList_AddText(
             dl,
-            toIm(.{ .x = screen.min.x + pad, .y = screen.min.y + (title_h - title_size.y) * 0.5 }),
+            toIm(.{ .x = rect.min.x + pad, .y = rect.min.y + (title_h - title_size.y) * 0.5 }),
             col(if (desc.disabled) self.style.text_disabled else self.style.title_text),
             title.ptr,
         );
 
-        const row_h = (font + self.style.row_gap) * self.zoom;
-        const body_top = screen.min.y + title_h + pad;
-        const label_inset = (self.style.node_padding + self.style.pin_radius * 2.0) * self.zoom;
+        const row_h = font + self.style.row_gap;
+        const rows_top = rect.min.y + title_h + pad;
+        const label_inset = self.style.node_padding + self.style.pin_radius * 2.0;
 
         for (desc.inputs, 0..) |pin, i| {
-            const center_y = body_top + row_h * (@as(f32, @floatFromInt(i)) + 0.5);
+            const center_y = rows_top + row_h * (@as(f32, @floatFromInt(i)) + 0.5);
             const label = zstr(&buf, pin.label);
             const label_size = ig.igCalcTextSize(label.ptr);
             ig.ImDrawList_AddText(
                 dl,
-                toIm(.{ .x = screen.min.x + label_inset, .y = center_y - label_size.y * 0.5 }),
+                toIm(.{ .x = rect.min.x + label_inset, .y = center_y - label_size.y * 0.5 }),
                 col(if (desc.disabled) self.style.text_disabled else self.style.text),
                 label.ptr,
             );
         }
         for (desc.outputs, 0..) |pin, i| {
-            const center_y = body_top + row_h * (@as(f32, @floatFromInt(i)) + 0.5);
+            const center_y = rows_top + row_h * (@as(f32, @floatFromInt(i)) + 0.5);
             const label = zstr(&buf, pin.label);
             const label_size = ig.igCalcTextSize(label.ptr);
             ig.ImDrawList_AddText(
                 dl,
-                toIm(.{ .x = screen.max.x - label_inset - label_size.x, .y = center_y - label_size.y * 0.5 }),
+                toIm(.{ .x = rect.max.x - label_inset - label_size.x, .y = center_y - label_size.y * 0.5 }),
                 col(if (desc.disabled) self.style.text_disabled else self.style.text),
                 label.ptr,
             );
@@ -497,6 +569,51 @@ pub const Editor = struct {
         // not cut in half
         for (desc.inputs) |pin| self.drawPin(dl, .{ .node = desc.id, .index = pin.key, .kind = .input });
         for (desc.outputs) |pin| self.drawPin(dl, .{ .node = desc.id, .index = pin.key, .kind = .output });
+
+        if (desc.body) |body| {
+            if (has_body) {
+                const body_rect = state.body_rect;
+
+                // ImGui-level clip: unlike the draw list call above this also
+                // clips hover and item culling, so widgets cannot extend the
+                // node's interactive area
+                ig.igPushClipRect(toIm(body_rect.min), toIm(body_rect.max), true);
+
+                // ImGui lays out the next line at window left + indent, so the
+                // indent has to be the body's offset from the window or every
+                // item after the first wraps out of the body clip.
+                const win_pos = ig.igGetWindowPos();
+                const body_indent = body_rect.min.x - win_pos.x;
+                if (body_indent != 0) ig.igIndentEx(body_indent);
+                ig.igSetCursorScreenPos(toIm(body_rect.min));
+                ig.igPushItemWidth(body_rect.size().x);
+
+                var id_buf: [24]u8 = undefined;
+                const id_z = std.mem.printSentinel(&id_buf, "{d}", .{desc.id}, 0) catch "node";
+                ig.igPushID(id_z.ptr);
+
+                if (desc.disabled) ig.igBeginDisabled(true);
+                body.draw(body.ctx, .{
+                    .id = desc.id,
+                    .editor = self,
+                    .rect = body_rect,
+                    .screen = self.localToScreenRect(body_rect),
+                    .font_size = ig.igGetFontSize(),
+                    .zoom = self.zoom,
+                });
+                if (desc.disabled) ig.igEndDisabled();
+
+                // bodies that only add draw-list geometry submit no item;
+                // a dummy clears the SetCursorPos boundary flag and keeps
+                // ImGui's content-size bookkeeping happy
+                ig.igDummy(.{ .x = 0, .y = 0 });
+
+                ig.igPopID();
+                ig.igPopItemWidth();
+                if (body_indent != 0) ig.igUnindentEx(body_indent);
+                ig.igPopClipRect();
+            }
+        }
 
         return pos;
     }
@@ -557,6 +674,21 @@ pub const Editor = struct {
 
     pub fn isCanvasHovered(self: *const Editor) bool {
         return self.window_hovered and self.canvas.contains(self.mouse);
+    }
+
+    /// Screen-space card rect of a node submitted this frame.
+    pub fn nodeScreenRect(self: *const Editor, id: u64) ?Rect {
+        const state = self.nodes.get(id) orelse return null;
+        if (state.last_seen != self.frame) return null;
+        return Rect.fromPosSize(self.toScreen(state.rect.min), state.rect.size().scale(self.zoom));
+    }
+
+    /// Screen-space body rect of a node submitted this frame; null when the
+    /// node has no body. Useful for popups anchored to a node.
+    pub fn bodyScreenRect(self: *const Editor, id: u64) ?Rect {
+        const state = self.nodes.get(id) orelse return null;
+        if (state.last_seen != self.frame or state.body_rect.size().x <= 0 or state.body_rect.size().y <= 0) return null;
+        return Rect.fromPosSize(self.toScreen(state.body_rect.min), state.body_rect.size().scale(self.zoom));
     }
 
     pub fn z(self: *const Editor, id: u64) u64 {
@@ -650,8 +782,206 @@ pub const Editor = struct {
         return self.origin().add(p.scale(self.zoom));
     }
 
+    pub fn localToScreen(self: *const Editor, p: Vec2) Vec2 {
+        return self.toScreen(p);
+    }
+
+    fn localToScreenRect(self: *const Editor, rect: Rect) Rect {
+        return Rect.fromPosSize(self.toScreen(rect.min), rect.size().scale(self.zoom));
+    }
+
     fn toWorld(self: *const Editor, p: Vec2) Vec2 {
         return p.sub(self.origin()).scale(1.0 / self.zoom);
+    }
+
+    // ------------------------------------------------------------------
+    // graph-space canvas
+    // ------------------------------------------------------------------
+
+    fn hasTextures() bool {
+        return (ig.igGetIO().*.BackendFlags & ig.ImGuiBackendFlags_RendererHasTextures) != 0;
+    }
+
+    fn snapshotIo(self: *const Editor) IoState {
+        _ = self;
+        const io = ig.igGetIO();
+        return .{
+            .mouse_pos = io.*.MousePos,
+            .mouse_pos_prev = io.*.MousePosPrev,
+            .mouse_delta = io.*.MouseDelta,
+            .clicked_pos = io.*.MouseClickedPos,
+        };
+    }
+
+    fn setScreenInput(self: *const Editor, state: IoState) void {
+        _ = self;
+        const io = ig.igGetIO();
+        io.*.MousePos = state.mouse_pos;
+        io.*.MousePosPrev = state.mouse_pos_prev;
+        io.*.MouseDelta = state.mouse_delta;
+        io.*.MouseClickedPos = state.clicked_pos;
+    }
+
+    fn setLocalInput(self: *Editor, state: IoState) void {
+        const io = ig.igGetIO();
+        io.*.MousePos = toIm(self.toWorld(fromIm(state.mouse_pos)));
+        io.*.MousePosPrev = toIm(self.toWorld(fromIm(state.mouse_pos_prev)));
+        io.*.MouseDelta = .{
+            .x = state.mouse_delta.x / self.zoom,
+            .y = state.mouse_delta.y / self.zoom,
+        };
+        for (state.clicked_pos, 0..) |pos, i| {
+            io.*.MouseClickedPos[i] = toIm(self.toWorld(fromIm(pos)));
+        }
+    }
+
+    fn applyDensity(self: *const Editor) void {
+        if (!hasTextures()) return;
+        // Supersample when zoomed in; never go below 1 so screen-space UI (and
+        // the downsampled canvas at small zoom) keeps its normal glyphs.
+        // Rounding to quarter steps bounds re-rasterization to a few levels.
+        const q = std.math.clamp(@floor(self.zoom * 4.0 + 0.5) / 4.0, 1.0, 4.0);
+        igSetFontRasterizerDensity(q);
+    }
+
+    fn saveAndScaleDrawEnv(self: *Editor, dl: *ig.ImDrawList) void {
+        self.fringe_saved = dl.*._FringeScale;
+        dl.*._FringeScale = 1.0 / self.zoom;
+        self.applyDensity();
+    }
+
+    fn restoreDrawEnv(self: *Editor, dl: *ig.ImDrawList) void {
+        dl.*._FringeScale = self.fringe_saved;
+    }
+
+    fn enterLocalSpace(self: *Editor) void {
+        if (self.in_local_space) return;
+        const dl = ig.igGetWindowDrawList();
+
+        self.io_state = self.snapshotIo();
+        self.io_saved = true;
+        self.setLocalInput(self.io_state);
+
+        self.saveAndScaleDrawEnv(dl);
+
+        // the visible part of the canvas, in graph units
+        const clip_min = fromIm(ig.ImDrawList_GetClipRectMin(dl));
+        const clip_max = fromIm(ig.ImDrawList_GetClipRectMax(dl));
+        const smin = Vec2{
+            .x = @max(clip_min.x, self.canvas.min.x),
+            .y = @max(clip_min.y, self.canvas.min.y),
+        };
+        const smax = Vec2{
+            .x = @min(clip_max.x, self.canvas.max.x),
+            .y = @min(clip_max.y, self.canvas.max.y),
+        };
+        self.local_canvas = Rect.normalized(self.toWorld(smin), self.toWorld(smax));
+
+        self.clip_base = dl.*._ClipRectStack.Size;
+        ig.igPushClipRect(toIm(self.local_canvas.min), toIm(self.local_canvas.max), false);
+
+        self.beginSegment(dl);
+        self.in_local_space = true;
+        self.suspended = false;
+    }
+
+    fn beginSegment(self: *Editor, dl: *ig.ImDrawList) void {
+        self.segment_vtx_start = dl.*.VtxBuffer.Size;
+        // force a command boundary, so this segment's clip rects can be scaled
+        // without touching screen-space commands submitted earlier
+        ig.ImDrawList_AddDrawCmd(dl);
+        self.segment_cmd_start = dl.*.CmdBuffer.Size - 1;
+    }
+
+    /// Scale the vertices and clip rects submitted since the last boundary.
+    fn transformSegment(self: *Editor) void {
+        const dl = ig.igGetWindowDrawList();
+        const graph_origin = self.origin();
+        const zoom = self.zoom;
+
+        var v: usize = @intCast(self.segment_vtx_start);
+        const v_end: usize = @intCast(dl.*.VtxBuffer.Size);
+        while (v < v_end) : (v += 1) {
+            const pos = &dl.*.VtxBuffer.Data[v].pos;
+            pos.x = graph_origin.x + pos.x * zoom;
+            pos.y = graph_origin.y + pos.y * zoom;
+        }
+
+        var c: usize = @intCast(self.segment_cmd_start);
+        const c_end: usize = @intCast(dl.*.CmdBuffer.Size);
+        while (c < c_end) : (c += 1) {
+            const cmd = &dl.*.CmdBuffer.Data[c];
+            if (cmd.UserCallback != null) continue;
+            cmd.ClipRect.x = graph_origin.x + cmd.ClipRect.x * zoom;
+            cmd.ClipRect.y = graph_origin.y + cmd.ClipRect.y * zoom;
+            cmd.ClipRect.z = graph_origin.x + cmd.ClipRect.z * zoom;
+            cmd.ClipRect.w = graph_origin.y + cmd.ClipRect.w * zoom;
+        }
+    }
+
+    fn popToClipBase(self: *Editor) void {
+        const dl = ig.igGetWindowDrawList();
+        while (dl.*._ClipRectStack.Size > self.clip_base) ig.igPopClipRect();
+    }
+
+    fn leaveLocalSpace(self: *Editor) void {
+        if (!self.in_local_space) return;
+        const dl = ig.igGetWindowDrawList();
+        self.transformSegment();
+        self.popToClipBase();
+        self.setScreenInput(self.io_state);
+        self.io_saved = false;
+        self.restoreDrawEnv(dl);
+        self.in_local_space = false;
+    }
+
+    /// Leave graph space for the rest of this item: vertices so far are
+    /// scaled, mouse coordinates and draw metrics return to screen space.
+    /// Call `resumeCanvas` before submitting more canvas content.
+    pub fn suspendCanvas(self: *Editor) void {
+        if (!self.in_local_space) return;
+        const dl = ig.igGetWindowDrawList();
+        self.transformSegment();
+
+        self.saved_clip_count = 0;
+        while (dl.*._ClipRectStack.Size > self.clip_base) {
+            if (self.saved_clip_count < self.saved_clips.len) {
+                self.saved_clips[self.saved_clip_count] = dl.*._ClipRectStack.Data[@intCast(dl.*._ClipRectStack.Size - 1)];
+                self.saved_clip_count += 1;
+            }
+            ig.igPopClipRect();
+        }
+
+        self.setScreenInput(self.io_state);
+        self.io_saved = false;
+        self.restoreDrawEnv(dl);
+        self.in_local_space = false;
+        self.suspended = true;
+    }
+
+    /// Return to graph space after `suspendCanvas`, restoring the clip stack and
+    /// switching input and draw metrics back to graph units.
+    pub fn resumeCanvas(self: *Editor) void {
+        if (!self.suspended) return;
+        const dl = ig.igGetWindowDrawList();
+
+        self.io_state = self.snapshotIo();
+        self.io_saved = true;
+        self.setLocalInput(self.io_state);
+        self.saveAndScaleDrawEnv(dl);
+
+        self.clip_base = dl.*._ClipRectStack.Size;
+        var i = self.saved_clip_count;
+        while (i > 0) {
+            i -= 1;
+            const r = self.saved_clips[i];
+            ig.igPushClipRect(.{ .x = r.x, .y = r.y }, .{ .x = r.z, .y = r.w }, false);
+        }
+        self.saved_clip_count = 0;
+
+        self.beginSegment(dl);
+        self.in_local_space = true;
+        self.suspended = false;
     }
 
     /// Resolved node card rounding: the style override, else the ImGui theme's
@@ -690,9 +1020,25 @@ pub const Editor = struct {
         const rows = @max(desc.inputs.len, desc.outputs.len);
         const title_h = font + self.style.node_padding;
         const row_h = font + self.style.row_gap;
-        const height = title_h + self.style.node_padding +
+        var height = title_h + self.style.node_padding +
             @as(f32, @floatFromInt(rows)) * row_h + self.style.node_padding;
+        if (desc.body) |body| {
+            if (body.height > 0) height += body.height + self.style.node_padding;
+        }
         return .{ .x = self.style.node_width, .y = height };
+    }
+
+    /// Height of a body made of `text_rows` plain text lines and `frame_rows`
+    /// framed widgets, in graph units. Callers use it to declare `Body.height`
+    /// from their widget layout.
+    pub fn bodyHeightFor(self: *const Editor, text_rows: usize, frame_rows: usize) f32 {
+        _ = self;
+        const total = text_rows + frame_rows;
+        if (total == 0) return 0;
+        const st = ig.igGetStyle().*;
+        return @as(f32, @floatFromInt(text_rows)) * ig.igGetFontSize() +
+            @as(f32, @floatFromInt(frame_rows)) * ig.igGetFrameHeight() +
+            @as(f32, @floatFromInt(total - 1)) * st.ItemSpacing.y;
     }
 
     fn registerPins(self: *Editor, desc: NodeDesc, pos: Vec2, size: Vec2, font: f32) void {
@@ -712,16 +1058,15 @@ pub const Editor = struct {
 
     fn drawPin(self: *Editor, dl: anytype, ref: PinRef) void {
         const grid_pos = self.pins.get(ref) orelse return;
-        const screen = self.toScreen(grid_pos);
         const hovered = self.last_pin != null and std.meta.eql(self.last_pin.?, ref);
         const c = if (hovered) self.style.pin_hovered else self.style.pin;
-        ig.ImDrawList_AddCircleFilled(dl, toIm(screen), self.style.pin_radius * self.zoom, col(c), 0);
+        ig.ImDrawList_AddCircleFilled(dl, toIm(grid_pos), self.style.pin_radius, col(c), 0);
     }
 
     fn drawGrid(self: *Editor, dl: anytype) void {
         if (self.style.grid_step <= 1) return;
-        const step = self.style.grid_step * self.zoom;
-        if (step < self.style.grid_min_spacing) {
+        const step_screen = self.style.grid_step * self.zoom;
+        if (step_screen < self.style.grid_min_spacing) {
             // too dense to read: keep only the major lines
             self.drawGridAxis(dl, true);
             self.drawGridAxis(dl, false);
@@ -733,21 +1078,20 @@ pub const Editor = struct {
 
     fn drawGridAxis(self: *Editor, dl: anytype, vertical: bool) void {
         const every: i64 = @max(self.style.grid_major_every, 1);
-        const step = self.style.grid_step * self.zoom;
-        const major_only = step < self.style.grid_min_spacing;
+        const step = self.style.grid_step;
+        const major_only = step * self.zoom < self.style.grid_min_spacing;
         const axis_step = if (major_only) step * @as(f32, @floatFromInt(every)) else step;
         if (axis_step <= 0.5) return;
 
-        const graph_origin = self.origin();
-        const lo = if (vertical) self.canvas.min.x else self.canvas.min.y;
-        const hi = if (vertical) self.canvas.max.x else self.canvas.max.y;
-        const base = if (vertical) graph_origin.x else graph_origin.y;
+        const lo = if (vertical) self.local_canvas.min.x else self.local_canvas.min.y;
+        const hi = if (vertical) self.local_canvas.max.x else self.local_canvas.max.y;
+        const thickness = 1.0 / self.zoom;
 
         // line indices are anchored to the graph origin so majors stay put
         // while panning
-        const start: i64 = @intFromFloat(@floor((lo - base) / axis_step));
+        const start: i64 = @intFromFloat(@floor(lo / axis_step));
         var index = start;
-        var p = base + @as(f32, @floatFromInt(index)) * axis_step;
+        var p = @as(f32, @floatFromInt(index)) * axis_step;
         while (p <= hi) : ({
             index += 1;
             p += axis_step;
@@ -755,23 +1099,33 @@ pub const Editor = struct {
             const major = major_only or @mod(index, every) == 0;
             const c = if (major) self.style.grid_line_major else self.style.grid_line;
             if (vertical) {
-                ig.ImDrawList_AddLine(dl, toIm(.{ .x = p, .y = self.canvas.min.y }), toIm(.{ .x = p, .y = self.canvas.max.y }), col(c));
+                ig.ImDrawList_AddLineEx(
+                    dl,
+                    toIm(.{ .x = p, .y = self.local_canvas.min.y }),
+                    toIm(.{ .x = p, .y = self.local_canvas.max.y }),
+                    col(c),
+                    thickness,
+                );
             } else {
-                ig.ImDrawList_AddLine(dl, toIm(.{ .x = self.canvas.min.x, .y = p }), toIm(.{ .x = self.canvas.max.x, .y = p }), col(c));
+                ig.ImDrawList_AddLineEx(
+                    dl,
+                    toIm(.{ .x = self.local_canvas.min.x, .y = p }),
+                    toIm(.{ .x = self.local_canvas.max.x, .y = p }),
+                    col(c),
+                    thickness,
+                );
             }
         }
     }
 
     fn drawLinks(self: *Editor, dl: anytype) void {
         const hidden = self.hiddenLink();
-        const thickness = @max(self.style.link_thickness * self.zoom, 1.0);
+        const thickness = @max(self.style.link_thickness / self.zoom, 1.0 / self.zoom);
         for (self.prev_links.items) |frame_link| {
             if (hidden) |h| {
                 if (std.meta.eql(h, frame_link.key)) continue;
             }
-            const from = self.toScreen(frame_link.from);
-            const to = self.toScreen(frame_link.to);
-            const ctrl = geom.linkControls(from, to);
+            const ctrl = geom.linkControls(frame_link.from, frame_link.to);
             const selected = if (self.links.get(frame_link.key)) |state| state.selected else false;
             const hovered = self.last_link != null and std.meta.eql(self.last_link.?, frame_link.key);
             const c = if (selected)
@@ -782,10 +1136,10 @@ pub const Editor = struct {
                 self.style.link;
             ig.ImDrawList_AddBezierCubic(
                 dl,
-                toIm(from),
+                toIm(frame_link.from),
                 toIm(ctrl[0]),
                 toIm(ctrl[1]),
-                toIm(to),
+                toIm(frame_link.to),
                 col(c),
                 thickness,
                 0,
@@ -796,9 +1150,9 @@ pub const Editor = struct {
     fn drawInteraction(self: *Editor, dl: anytype) void {
         switch (self.interaction) {
             .box_select => |box| {
-                const rect = Rect.normalized(box.start, self.mouse);
+                const rect = Rect.normalized(self.toWorld(box.start), self.toWorld(self.mouse));
                 ig.ImDrawList_AddRectFilled(dl, toIm(rect.min), toIm(rect.max), col(self.style.selection_fill));
-                ig.ImDrawList_AddRectEx(dl, toIm(rect.min), toIm(rect.max), col(self.style.selection_outline), 0, 1.0, ig.ImDrawFlags_RoundCornersAll);
+                ig.ImDrawList_AddRectEx(dl, toIm(rect.min), toIm(rect.max), col(self.style.selection_outline), 0, 1.0 / self.zoom, ig.ImDrawFlags_RoundCornersAll);
             },
             .drag_link => |from| self.drawLinkPreview(dl, from),
             .drag_link_detached => |drag| self.drawLinkPreview(dl, drag.from),
@@ -807,26 +1161,26 @@ pub const Editor = struct {
     }
 
     fn drawLinkPreview(self: *Editor, dl: anytype, from: PinRef) void {
-        const grid_pos = self.pins.get(from) orelse return;
-        const start = self.toScreen(grid_pos);
-        const ctrl = geom.linkControls(start, self.mouse);
+        const start = self.pins.get(from) orelse return;
+        const target = self.toWorld(self.mouse);
+        const ctrl = geom.linkControls(start, target);
         ig.ImDrawList_AddBezierCubic(
             dl,
             toIm(start),
             toIm(ctrl[0]),
             toIm(ctrl[1]),
-            toIm(self.mouse),
+            toIm(target),
             col(self.style.link_hovered),
-            @max(self.style.link_thickness * self.zoom, 1.0),
+            @max(self.style.link_thickness / self.zoom, 1.0 / self.zoom),
             0,
         );
         if (self.hovered_pin) |pin| {
             if (pin.kind != from.kind) {
-                if (self.pins.get(pin)) |target| {
+                if (self.pins.get(pin)) |pin_pos| {
                     ig.ImDrawList_AddCircleFilled(
                         dl,
-                        toIm(self.toScreen(target)),
-                        self.style.pin_hover_radius * self.zoom,
+                        toIm(pin_pos),
+                        self.style.pin_hover_radius / self.zoom,
                         col(self.style.pin_hovered),
                         0,
                     );
@@ -1476,4 +1830,364 @@ test "headless: ctrl+drag and middle-drag pan the canvas" {
     const after_middle = editor.panValue();
     try std.testing.expectApproxEqAbs(after_ctrl.x - 20, after_middle.x, 0.01);
     try std.testing.expectApproxEqAbs(after_ctrl.y - 10, after_middle.y, 0.01);
+}
+
+test "headless: node body widgets take input and resize the card" {
+    const ctx = ig.igCreateContext(null);
+    defer ig.igDestroyContext(ctx);
+    ig.igSetCurrentContext(ctx);
+
+    const io = ig.igGetIO();
+    io.*.DisplaySize = .{ .x = 800, .y = 600 };
+    io.*.DeltaTime = 1.0 / 60.0;
+    io.*.ConfigInputTrickleEventQueue = false;
+    _ = ig.ImFontAtlas_Build(io.*.Fonts);
+
+    var editor = Editor.init(std.testing.allocator);
+    defer editor.deinit();
+
+    const BodyState = struct {
+        value: bool = false,
+        clicks: usize = 0,
+
+        fn draw(ctx_ptr: *anyopaque, frame: BodyFrame) void {
+            _ = frame;
+            const self: *@This() = @ptrCast(@alignCast(ctx_ptr));
+            var value = self.value;
+            if (ig.igCheckbox("##toggle", &value)) {
+                self.value = value;
+                self.clicks += 1;
+            }
+        }
+    };
+
+    var body_state = BodyState{};
+    var pos = Vec2{ .x = 40, .y = 40 };
+
+    const frames = struct {
+        fn run(ed: *Editor, state: *BodyState, p: *Vec2, mouse: Vec2, button: ?bool) void {
+            const gui_io = ig.igGetIO();
+            ig.ImGuiIO_AddMousePosEvent(gui_io, mouse.x, mouse.y);
+            if (button) |down| ig.ImGuiIO_AddMouseButtonEvent(gui_io, 0, down);
+
+            ig.igNewFrame();
+            ig.igSetNextWindowPos(.{ .x = 0, .y = 0 }, ig.ImGuiCond_Always);
+            ig.igSetNextWindowSize(.{ .x = 800, .y = 600 }, ig.ImGuiCond_Always);
+            _ = ig.igBegin("test", null, ig.ImGuiWindowFlags_NoTitleBar | ig.ImGuiWindowFlags_NoResize | ig.ImGuiWindowFlags_NoMove | ig.ImGuiWindowFlags_NoSavedSettings);
+            ed.begin(.{ .min = .{ .x = 0, .y = 0 }, .max = .{ .x = 800, .y = 600 } });
+            p.* = ed.node(.{
+                .id = 1,
+                .pos = p.*,
+                .title = "a",
+                .body = .{ .ctx = state, .draw = BodyState.draw, .height = 24 },
+            });
+            ed.end();
+            ig.igEnd();
+            ig.igRender();
+        }
+    }.run;
+
+    // establish layout
+    frames(&editor, &body_state, &pos, .{ .x = 0, .y = 0 }, null);
+    const body = editor.bodyScreenRect(1) orelse return error.MissingBodyRect;
+    try std.testing.expectApproxEqAbs(@as(f32, 180), body.size().x, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 24), body.size().y, 0.01);
+
+    // the card grew by the declared body height plus the bottom padding
+    const card = editor.nodeScreenRect(1) orelse return error.MissingNodeRect;
+    try std.testing.expectApproxEqAbs(body.max.y + editor.style.node_padding, card.max.y, 0.01);
+
+    // a click on the checkbox reaches the widget. The first click after the
+    // window gains focus is consumed by ImGui's nav-init request, which is
+    // exactly the warm-up the app gets from clicking the canvas first.
+    const target = body.min.add(.{ .x = 8, .y = 8 });
+    var attempts: usize = 0;
+    while (!body_state.value and attempts < 2) : (attempts += 1) {
+        frames(&editor, &body_state, &pos, target, true);
+        frames(&editor, &body_state, &pos, target, false);
+    }
+    try std.testing.expect(body_state.value);
+    try std.testing.expect(body_state.clicks >= 1);
+
+    // pressing the widget and dragging must not drag the node
+    frames(&editor, &body_state, &pos, target, true);
+    frames(&editor, &body_state, &pos, target.add(.{ .x = 30, .y = 20 }), true);
+    frames(&editor, &body_state, &pos, target.add(.{ .x = 30, .y = 20 }), false);
+    try std.testing.expectApproxEqAbs(@as(f32, 40), pos.x, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 40), pos.y, 0.01);
+    try std.testing.expect(editor.takeLinkEdit() == null);
+
+    // empty body space is still canvas: dragging below the widget moves the node
+    const blank = body.min.add(.{ .x = 10, .y = 20 });
+    frames(&editor, &body_state, &pos, blank, true);
+    frames(&editor, &body_state, &pos, blank.add(.{ .x = 10, .y = 0 }), true);
+    frames(&editor, &body_state, &pos, blank.add(.{ .x = 10, .y = 0 }), false);
+    try std.testing.expectApproxEqAbs(@as(f32, 50), pos.x, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 40), pos.y, 0.01);
+}
+
+test "headless: body rows lay out from the body origin" {
+    const ctx = ig.igCreateContext(null);
+    defer ig.igDestroyContext(ctx);
+    ig.igSetCurrentContext(ctx);
+
+    const io = ig.igGetIO();
+    io.*.DisplaySize = .{ .x = 800, .y = 600 };
+    io.*.DeltaTime = 1.0 / 60.0;
+    io.*.ConfigInputTrickleEventQueue = false;
+    _ = ig.ImFontAtlas_Build(io.*.Fonts);
+
+    var editor = Editor.init(std.testing.allocator);
+    defer editor.deinit();
+
+    const BodyState = struct {
+        first: bool = false,
+        second: bool = false,
+
+        fn draw(ctx_ptr: *anyopaque, frame: BodyFrame) void {
+            _ = frame;
+            const self: *@This() = @ptrCast(@alignCast(ctx_ptr));
+            _ = ig.igCheckbox("##first", &self.first);
+            _ = ig.igCheckbox("##second", &self.second);
+        }
+    };
+
+    var body_state = BodyState{};
+    var pos = Vec2{ .x = 40, .y = 40 };
+
+    const frames = struct {
+        fn run(ed: *Editor, state: *BodyState, p: *Vec2, mouse: Vec2, button: ?bool) void {
+            const gui_io = ig.igGetIO();
+            ig.ImGuiIO_AddMousePosEvent(gui_io, mouse.x, mouse.y);
+            if (button) |down| ig.ImGuiIO_AddMouseButtonEvent(gui_io, 0, down);
+
+            ig.igNewFrame();
+            ig.igSetNextWindowPos(.{ .x = 0, .y = 0 }, ig.ImGuiCond_Always);
+            ig.igSetNextWindowSize(.{ .x = 800, .y = 600 }, ig.ImGuiCond_Always);
+            _ = ig.igBegin("test", null, ig.ImGuiWindowFlags_NoTitleBar | ig.ImGuiWindowFlags_NoResize | ig.ImGuiWindowFlags_NoMove | ig.ImGuiWindowFlags_NoSavedSettings);
+            ed.begin(.{ .min = .{ .x = 0, .y = 0 }, .max = .{ .x = 800, .y = 600 } });
+            p.* = ed.node(.{
+                .id = 1,
+                .pos = p.*,
+                .title = "a",
+                .body = .{ .ctx = state, .draw = BodyState.draw, .height = 48 },
+            });
+            ed.end();
+            ig.igEnd();
+            ig.igRender();
+        }
+    }.run;
+
+    frames(&editor, &body_state, &pos, .{ .x = 0, .y = 0 }, null);
+    const body = editor.bodyScreenRect(1) orelse return error.MissingBodyRect;
+
+    // the second row must start at the body's left edge, not the window's:
+    // click it where the body layout puts it
+    const row_height = ig.igGetFrameHeight() + ig.igGetStyle().*.ItemSpacing.y;
+    const target = body.min.add(.{ .x = 8, .y = row_height + 8 });
+    var attempts: usize = 0;
+    while (!body_state.second and attempts < 2) : (attempts += 1) {
+        frames(&editor, &body_state, &pos, target, true);
+        frames(&editor, &body_state, &pos, target, false);
+    }
+    try std.testing.expect(body_state.second);
+    try std.testing.expect(!body_state.first);
+    try std.testing.expectApproxEqAbs(@as(f32, 40), pos.x, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 40), pos.y, 0.01);
+}
+
+fn drawHasVertex(draw: *ig.ImDrawData, p: Vec2, tolerance: f32) bool {
+    const lists: usize = @intCast(draw.CmdListsCount);
+    for (0..lists) |li| {
+        const list = draw.CmdLists.Data[li] orelse continue;
+        const count: usize = @intCast(list.*.VtxBuffer.Size);
+        for (0..count) |i| {
+            const v = fromIm(list.*.VtxBuffer.Data[i].pos);
+            if (v.distance(p) <= tolerance) return true;
+        }
+    }
+    return false;
+}
+
+test "headless: canvas scales vertices at the end of the frame" {
+    const ctx = ig.igCreateContext(null);
+    defer ig.igDestroyContext(ctx);
+    ig.igSetCurrentContext(ctx);
+
+    const io = ig.igGetIO();
+    io.*.DisplaySize = .{ .x = 800, .y = 600 };
+    io.*.DeltaTime = 1.0 / 60.0;
+    io.*.ConfigInputTrickleEventQueue = false;
+    _ = ig.ImFontAtlas_Build(io.*.Fonts);
+
+    var editor = Editor.init(std.testing.allocator);
+    defer editor.deinit();
+    editor.zoom = 2;
+    editor.pan = .{ .x = 30, .y = 20 };
+
+    const Marker = struct {
+        local: Vec2 = .{},
+        fn draw(ctx_ptr: *anyopaque, frame: BodyFrame) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx_ptr));
+            self.local = frame.rect.min.add(.{ .x = 2, .y = 2 });
+            const dl = ig.igGetWindowDrawList();
+            ig.ImDrawList_AddRectFilled(
+                dl,
+                toIm(self.local),
+                toIm(self.local.add(.{ .x = 8, .y = 8 })),
+                ig.igColorConvertFloat4ToU32(.{ .x = 1, .y = 0, .z = 1, .w = 1 }),
+            );
+        }
+    };
+    var marker = Marker{};
+    var pos = Vec2{ .x = 40, .y = 40 };
+
+    const frame = struct {
+        fn run(ed: *Editor, state: *Marker, p: *Vec2) void {
+            ig.igNewFrame();
+            ig.igSetNextWindowPos(.{ .x = 0, .y = 0 }, ig.ImGuiCond_Always);
+            ig.igSetNextWindowSize(.{ .x = 800, .y = 600 }, ig.ImGuiCond_Always);
+            _ = ig.igBegin("test", null, ig.ImGuiWindowFlags_NoTitleBar | ig.ImGuiWindowFlags_NoResize | ig.ImGuiWindowFlags_NoMove | ig.ImGuiWindowFlags_NoSavedSettings);
+            ed.begin(.{ .min = .{ .x = 0, .y = 0 }, .max = .{ .x = 800, .y = 600 } });
+            p.* = ed.node(.{
+                .id = 1,
+                .pos = p.*,
+                .title = "a",
+                .body = .{ .ctx = state, .draw = Marker.draw, .height = 40 },
+            });
+            ed.end();
+            ig.igEnd();
+            ig.igRender();
+        }
+    }.run;
+
+    frame(&editor, &marker, &pos);
+    const expected = editor.localToScreen(marker.local);
+    const draw = ig.igGetDrawData() orelse return error.NoDrawData;
+    try std.testing.expect(drawHasVertex(draw, expected, 0.75));
+}
+
+test "headless: suspend and resume split screen and canvas space" {
+    const ctx = ig.igCreateContext(null);
+    defer ig.igDestroyContext(ctx);
+    ig.igSetCurrentContext(ctx);
+
+    const io = ig.igGetIO();
+    io.*.DisplaySize = .{ .x = 800, .y = 600 };
+    io.*.DeltaTime = 1.0 / 60.0;
+    io.*.ConfigInputTrickleEventQueue = false;
+    _ = ig.ImFontAtlas_Build(io.*.Fonts);
+
+    var editor = Editor.init(std.testing.allocator);
+    defer editor.deinit();
+    editor.zoom = 1.5;
+    editor.pan = .{ .x = 20, .y = 10 };
+
+    const Split = struct {
+        first: Vec2 = .{},
+        second: Vec2 = .{},
+        screen_rect: Rect = .{},
+        fn draw(ctx_ptr: *anyopaque, frame: BodyFrame) void {
+            const self: *@This() = @ptrCast(@alignCast(ctx_ptr));
+            const dl = ig.igGetWindowDrawList();
+            self.first = frame.rect.min.add(.{ .x = 2, .y = 2 });
+            ig.ImDrawList_AddRectFilled(dl, toIm(self.first), toIm(self.first.add(.{ .x = 8, .y = 8 })), ig.igColorConvertFloat4ToU32(.{ .x = 1, .y = 0, .z = 1, .w = 1 }));
+
+            self.screen_rect = .{ .min = .{ .x = 300, .y = 300 }, .max = .{ .x = 310, .y = 310 } };
+            frame.editor.suspendCanvas();
+            ig.ImDrawList_AddRectFilled(dl, toIm(self.screen_rect.min), toIm(self.screen_rect.max), ig.igColorConvertFloat4ToU32(.{ .x = 1, .y = 1, .z = 0, .w = 1 }));
+            frame.editor.resumeCanvas();
+
+            self.second = frame.rect.min.add(.{ .x = 20, .y = 20 });
+            ig.ImDrawList_AddRectFilled(dl, toIm(self.second), toIm(self.second.add(.{ .x = 8, .y = 8 })), ig.igColorConvertFloat4ToU32(.{ .x = 1, .y = 0, .z = 1, .w = 1 }));
+        }
+    };
+    var split = Split{};
+    var pos = Vec2{ .x = 40, .y = 40 };
+
+    ig.igNewFrame();
+    ig.igSetNextWindowPos(.{ .x = 0, .y = 0 }, ig.ImGuiCond_Always);
+    ig.igSetNextWindowSize(.{ .x = 800, .y = 600 }, ig.ImGuiCond_Always);
+    _ = ig.igBegin("test", null, ig.ImGuiWindowFlags_NoTitleBar | ig.ImGuiWindowFlags_NoResize | ig.ImGuiWindowFlags_NoMove | ig.ImGuiWindowFlags_NoSavedSettings);
+    editor.begin(.{ .min = .{ .x = 0, .y = 0 }, .max = .{ .x = 800, .y = 600 } });
+    pos = editor.node(.{
+        .id = 1,
+        .pos = pos,
+        .title = "a",
+        .body = .{ .ctx = &split, .draw = Split.draw, .height = 40 },
+    });
+    editor.end();
+    ig.igEnd();
+    ig.igRender();
+
+    const draw = ig.igGetDrawData() orelse return error.NoDrawData;
+    try std.testing.expect(drawHasVertex(draw, split.screen_rect.min, 0.75));
+    try std.testing.expect(drawHasVertex(draw, split.screen_rect.max, 0.75));
+    try std.testing.expect(drawHasVertex(draw, editor.localToScreen(split.first), 0.75));
+    try std.testing.expect(drawHasVertex(draw, editor.localToScreen(split.second), 0.75));
+    try std.testing.expect(!editor.in_local_space);
+    try std.testing.expect(!editor.suspended);
+}
+
+test "headless: body widgets take input at zoom" {
+    const ctx = ig.igCreateContext(null);
+    defer ig.igDestroyContext(ctx);
+    ig.igSetCurrentContext(ctx);
+
+    const io = ig.igGetIO();
+    io.*.DisplaySize = .{ .x = 800, .y = 600 };
+    io.*.DeltaTime = 1.0 / 60.0;
+    io.*.ConfigInputTrickleEventQueue = false;
+    _ = ig.ImFontAtlas_Build(io.*.Fonts);
+
+    var editor = Editor.init(std.testing.allocator);
+    defer editor.deinit();
+    editor.zoom = 2;
+    editor.pan = .{ .x = 30, .y = 20 };
+
+    const Toggle = struct {
+        value: bool = false,
+        fn draw(ctx_ptr: *anyopaque, frame: BodyFrame) void {
+            _ = frame;
+            const self: *@This() = @ptrCast(@alignCast(ctx_ptr));
+            var value = self.value;
+            if (ig.igCheckbox("##toggle", &value)) self.value = value;
+        }
+    };
+    var toggle = Toggle{};
+    var pos = Vec2{ .x = 40, .y = 40 };
+
+    const frame = struct {
+        fn run(ed: *Editor, state: *Toggle, p: *Vec2, mouse: Vec2, button: ?bool) void {
+            const gui_io = ig.igGetIO();
+            ig.ImGuiIO_AddMousePosEvent(gui_io, mouse.x, mouse.y);
+            if (button) |down| ig.ImGuiIO_AddMouseButtonEvent(gui_io, 0, down);
+            ig.igNewFrame();
+            ig.igSetNextWindowPos(.{ .x = 0, .y = 0 }, ig.ImGuiCond_Always);
+            ig.igSetNextWindowSize(.{ .x = 800, .y = 600 }, ig.ImGuiCond_Always);
+            _ = ig.igBegin("test", null, ig.ImGuiWindowFlags_NoTitleBar | ig.ImGuiWindowFlags_NoResize | ig.ImGuiWindowFlags_NoMove | ig.ImGuiWindowFlags_NoSavedSettings);
+            ed.begin(.{ .min = .{ .x = 0, .y = 0 }, .max = .{ .x = 800, .y = 600 } });
+            p.* = ed.node(.{
+                .id = 1,
+                .pos = p.*,
+                .title = "a",
+                .body = .{ .ctx = state, .draw = Toggle.draw, .height = 40 },
+            });
+            ed.end();
+            ig.igEnd();
+            ig.igRender();
+        }
+    }.run;
+
+    frame(&editor, &toggle, &pos, .{ .x = 0, .y = 0 }, null);
+    const body = editor.bodyScreenRect(1) orelse return error.MissingBodyRect;
+    const target = body.min.add(.{ .x = 8, .y = 8 });
+    var attempts: usize = 0;
+    while (!toggle.value and attempts < 2) : (attempts += 1) {
+        frame(&editor, &toggle, &pos, target, true);
+        frame(&editor, &toggle, &pos, target, false);
+    }
+    try std.testing.expect(toggle.value);
+    try std.testing.expectApproxEqAbs(@as(f32, 40), pos.x, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 40), pos.y, 0.01);
 }
