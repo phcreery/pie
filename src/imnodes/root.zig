@@ -9,13 +9,14 @@
 //! - node and socket ids are `u64`/`u16`, so the engine's generational
 //!   handles can be used directly.
 //!
-//! Features: panning, cursor-anchored zoom, grid, node drag (moving the whole
-//! selection), box selection with a live preview,
-//! link dragging with creation events, picking up a connected input's link by
-//! its end (rewire or drop on the canvas to remove it), link selection, hover
-//! queries, per-editor pan/zoom. Node bodies are drawn from a fixed layout
-//! (title + socket rows); embedding arbitrary ImGui widgets inside nodes is
-//! not supported yet.
+//! Features: panning, discrete cursor-anchored zoom, grid, node drag (moving
+//! the whole selection), box selection with a live preview, link dragging with
+//! creation events, picking up a connected input's link by its end (rewire or
+//! drop on the canvas to remove it), link selection, hover queries, per-editor
+//! pan/zoom. Nodes are drawn from a fixed layout (title + socket rows) plus an
+//! optional body: arbitrary ImGui widgets submitted between the socket rows
+//! and the card's bottom edge. Body widgets are regular items in the editor
+//! window, so they take input before the canvas gestures.
 //!
 //! The caller draws inside a window; `begin` uses the window's draw list and
 //! clips to the supplied canvas rect.
@@ -46,6 +47,31 @@ pub const Pin = struct {
     label: []const u8 = "",
 };
 
+/// Geometry passed to a node body renderer.
+pub const BodyFrame = struct {
+    id: u64,
+    /// Body content rect in graph units.
+    rect: Rect,
+    /// The same rect in screen pixels (pan and zoom applied).
+    screen: Rect,
+    /// Font size in screen pixels while the body is submitted.
+    font_size: f32,
+    zoom: f32,
+};
+
+/// ImGui widgets drawn inside a node, below its socket rows.
+///
+/// The editor sets the cursor, item width, font size, scaled style metrics and
+/// a body clip rect, pushes an id for the node and wraps disabled nodes before
+/// calling `draw`. Anything the callback submits is a normal item in the
+/// editor window, so it resolves hover and clicks before canvas gestures.
+pub const Body = struct {
+    ctx: *anyopaque,
+    draw: *const fn (ctx: *anyopaque, frame: BodyFrame) void,
+    /// Declared content height in graph units. Content is clipped to it.
+    height: f32 = 0,
+};
+
 /// A node submitted for this frame.
 pub const NodeDesc = struct {
     id: u64,
@@ -54,6 +80,7 @@ pub const NodeDesc = struct {
     inputs: []const Pin = &.{},
     outputs: []const Pin = &.{},
     disabled: bool = false,
+    body: ?Body = null,
 };
 
 /// A directed link, output pin -> input pin.
@@ -122,15 +149,21 @@ pub const Style = struct {
     /// screen pixels.
     grid_min_spacing: f32 = 6,
 
-    zoom_min: f32 = 0.2,
-    zoom_max: f32 = 4.0,
-    /// Exponential zoom per wheel unit (a notch is ~1.0).
-    zoom_speed: f32 = 0.15,
+    /// Discrete zoom levels, ascending. The wheel and `setZoom` snap to them;
+    /// `fit` picks an exact overview zoom instead. Keeping zoom constant
+    /// between notches keeps the node font at one rounded pixel size, so text
+    /// does not reflow while scrolling.
+    zoom_stops: []const f32 = &.{ 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0 },
 };
+
+/// Number of style vars pushed around a node body when the canvas is not at
+/// 1:1 (padding and spacing scale with zoom, matching the scaled font).
+const body_style_var_count = 7;
 
 const NodeState = struct {
     z: u64 = 0,
     rect: Rect = .{},
+    body_rect: Rect = .{},
     last_seen: u64 = 0,
     selected: bool = false,
     hovered: bool = false,
@@ -172,8 +205,9 @@ pub const Editor = struct {
     allocator: std.mem.Allocator,
     style: Style = .{},
     pan: Vec2 = .{},
-    /// Screen pixels per graph unit. Node positions, sizes and pins are graph
-    /// units; everything drawn and hit-tested is converted through `zoom`.
+    /// Screen pixels per graph unit, normally one of `style.zoom_stops`. Node
+    /// positions, sizes and pins are graph units; everything drawn and
+    /// hit-tested is converted through `zoom`.
     zoom: f32 = 1,
 
     nodes: std.AutoHashMapUnmanaged(u64, NodeState) = .empty,
@@ -244,8 +278,10 @@ pub const Editor = struct {
 
         self.window_hovered = ig.igIsWindowHovered(ig.ImGuiHoveredFlags_None);
 
-        // the wheel zooms around the cursor; panning is a drag gesture
-        if (self.window_hovered and io.*.MouseWheel != 0) {
+        // the wheel steps to the next zoom stop around the cursor; panning is
+        // a drag gesture. A widget being edited (text field, slider) keeps the
+        // wheel for itself.
+        if (self.window_hovered and io.*.MouseWheel != 0 and !ig.igIsAnyItemActive()) {
             self.zoomAt(self.mouse, io.*.MouseWheel);
         }
 
@@ -277,8 +313,9 @@ pub const Editor = struct {
         const additive = io.*.KeyShift;
         const pan = io.*.KeyCtrl or io.*.KeySuper;
 
-        // start an interaction
-        if (std.meta.activeTag(self.interaction) == .none and can_hover) {
+        // start an interaction, unless a body widget owns the mouse
+        const ui_busy = ig.igIsAnyItemHovered() or ig.igIsAnyItemActive();
+        if (std.meta.activeTag(self.interaction) == .none and can_hover and !ui_busy) {
             if (middle_clicked or (left_clicked and pan)) {
                 self.interaction = .panning;
             } else if (left_clicked) {
@@ -405,9 +442,24 @@ pub const Editor = struct {
         state.hovered = self.last_node != null and self.last_node.? == desc.id;
 
         const font = ig.igGetFontSize();
+        const rows = @max(desc.inputs.len, desc.outputs.len);
         const size = self.nodeSize(desc, font);
         state.rect = Rect.fromPosSize(pos, size);
         self.registerPins(desc, pos, size, font);
+
+        // the body starts where the socket rows end; its height was included in
+        // `nodeSize`, so the card and the gesture rects cover it
+        const pad_g = self.style.node_padding;
+        const body_top_g = pos.y + font + pad_g + pad_g +
+            @as(f32, @floatFromInt(rows)) * (font + self.style.row_gap) + pad_g;
+        const has_body = desc.body != null and desc.body.?.height > 0;
+        state.body_rect = if (has_body)
+            Rect.fromPosSize(
+                .{ .x = pos.x + pad_g, .y = body_top_g },
+                .{ .x = size.x - 2.0 * pad_g, .y = desc.body.?.height },
+            )
+        else
+            .{};
 
         const screen = Rect.fromPosSize(self.toScreen(pos), size.scale(self.zoom));
         if (!screen.overlaps(self.canvas)) return pos;
@@ -498,6 +550,54 @@ pub const Editor = struct {
         for (desc.inputs) |pin| self.drawPin(dl, .{ .node = desc.id, .index = pin.key, .kind = .input });
         for (desc.outputs) |pin| self.drawPin(dl, .{ .node = desc.id, .index = pin.key, .kind = .output });
 
+        if (desc.body) |body| {
+            if (has_body) {
+                const body_screen = Rect.fromPosSize(
+                    .{
+                        .x = screen.min.x + pad,
+                        .y = screen.min.y + title_h + pad + @as(f32, @floatFromInt(rows)) * row_h + pad,
+                    },
+                    .{ .x = (size.x - 2.0 * self.style.node_padding) * self.zoom, .y = body.height * self.zoom },
+                );
+
+                // ImGui-level clip: unlike the draw list call above this also
+                // clips hover and item culling, so widgets cannot extend the
+                // node's interactive area
+                ig.igPushClipRect(toIm(body_screen.min), toIm(body_screen.max), true);
+
+                // ImGui lays out the next line at window left + indent, so the
+                // indent has to be the body's offset from the window or every
+                // item after the first wraps out of the body clip.
+                const win_pos = ig.igGetWindowPos();
+                const body_indent = body_screen.min.x - win_pos.x;
+                if (body_indent != 0) ig.igIndentEx(body_indent);
+                ig.igSetCursorScreenPos(toIm(body_screen.min));
+                ig.igPushItemWidth(body_screen.size().x);
+
+                var id_buf: [24]u8 = undefined;
+                const id_z = std.mem.printSentinel(&id_buf, "{d}", .{desc.id}, 0) catch "node";
+                ig.igPushID(id_z.ptr);
+
+                if (desc.disabled) ig.igBeginDisabled(true);
+                const scale_style = self.zoom != 1.0;
+                if (scale_style) self.pushBodyStyleVars();
+                body.draw(body.ctx, .{
+                    .id = desc.id,
+                    .rect = state.body_rect,
+                    .screen = body_screen,
+                    .font_size = ig.igGetFontSize(),
+                    .zoom = self.zoom,
+                });
+                if (scale_style) ig.igPopStyleVarEx(body_style_var_count);
+                if (desc.disabled) ig.igEndDisabled();
+
+                ig.igPopID();
+                ig.igPopItemWidth();
+                if (body_indent != 0) ig.igUnindentEx(body_indent);
+                ig.igPopClipRect();
+            }
+        }
+
         return pos;
     }
 
@@ -559,6 +659,21 @@ pub const Editor = struct {
         return self.window_hovered and self.canvas.contains(self.mouse);
     }
 
+    /// Screen-space card rect of a node submitted this frame.
+    pub fn nodeScreenRect(self: *const Editor, id: u64) ?Rect {
+        const state = self.nodes.get(id) orelse return null;
+        if (state.last_seen != self.frame) return null;
+        return Rect.fromPosSize(self.toScreen(state.rect.min), state.rect.size().scale(self.zoom));
+    }
+
+    /// Screen-space body rect of a node submitted this frame; null when the
+    /// node has no body. Useful for popups anchored to a node.
+    pub fn bodyScreenRect(self: *const Editor, id: u64) ?Rect {
+        const state = self.nodes.get(id) orelse return null;
+        if (state.last_seen != self.frame or state.body_rect.size().x <= 0 or state.body_rect.size().y <= 0) return null;
+        return Rect.fromPosSize(self.toScreen(state.body_rect.min), state.body_rect.size().scale(self.zoom));
+    }
+
     pub fn z(self: *const Editor, id: u64) u64 {
         const state = self.nodes.get(id) orelse return 0;
         return state.z;
@@ -576,28 +691,58 @@ pub const Editor = struct {
         return self.zoom;
     }
 
-    /// Change zoom by `delta` wheel units, keeping the graph point under
-    /// `anchor` (screen coordinates) fixed.
+    /// Step to the next zoom stop in the wheel's direction, keeping the graph
+    /// point under `anchor` (screen coordinates) fixed.
     pub fn zoomAt(self: *Editor, anchor: Vec2, delta: f32) void {
-        self.setZoomAnchored(self.zoom * @exp(delta * self.style.zoom_speed), anchor);
+        if (delta == 0) return;
+        const stops = self.style.zoom_stops;
+        if (stops.len == 0) return;
+
+        const index = self.nearestStopIndex(self.zoom);
+        const last: isize = @intCast(stops.len - 1);
+        const direction: isize = if (delta > 0) 1 else -1;
+        const next: usize = @intCast(std.math.clamp(@as(isize, @intCast(index)) + direction, 0, last));
+        if (next == index) return;
+        self.setZoomAnchored(stops[next], anchor);
     }
 
-    /// Set the zoom, keeping the canvas center fixed.
+    /// Set the zoom to the nearest stop, keeping the canvas center fixed.
     pub fn setZoom(self: *Editor, zoom: f32) void {
         const center = self.canvas.min.add(self.canvas.size().scale(0.5));
         self.setZoomAnchored(zoom, center);
     }
 
     fn setZoomAnchored(self: *Editor, zoom: f32, anchor: Vec2) void {
-        const next = std.math.clamp(zoom, self.style.zoom_min, self.style.zoom_max);
+        const next = self.snapZoom(zoom);
         if (next == self.zoom) return;
         const world = self.toWorld(anchor);
         self.zoom = next;
         self.pan = anchor.sub(self.canvas.min).sub(world.scale(next));
     }
 
+    fn nearestStopIndex(self: *const Editor, zoom: f32) usize {
+        const stops = self.style.zoom_stops;
+        var best: usize = 0;
+        var best_d = std.math.floatMax(f32);
+        for (stops, 0..) |stop, i| {
+            const d = @abs(stop - zoom);
+            if (d < best_d) {
+                best_d = d;
+                best = i;
+            }
+        }
+        return best;
+    }
+
+    fn snapZoom(self: *const Editor, zoom: f32) f32 {
+        const stops = self.style.zoom_stops;
+        if (stops.len == 0) return zoom;
+        return stops[self.nearestStopIndex(std.math.clamp(zoom, stops[0], stops[stops.len - 1]))];
+    }
+
     /// Center the laid-out nodes in the canvas, zooming out when they do not
-    /// fit. Never zooms past 1:1.
+    /// fit. Never zooms past 1:1. Fit picks the exact overview zoom (a one-shot
+    /// operation, not a wheel step); the next wheel notch snaps to a stop.
     pub fn fit(self: *Editor) void {
         var bounds: ?Rect = null;
         var it = self.nodes.iterator();
@@ -620,7 +765,9 @@ pub const Editor = struct {
 
         const zx = (canvas.x - margin * 2) / content.x;
         const zy = (canvas.y - margin * 2) / content.y;
-        self.zoom = std.math.clamp(@min(zx, zy), self.style.zoom_min, 1.0);
+        const stops = self.style.zoom_stops;
+        const low = if (stops.len > 0) stops[0] else 0.25;
+        self.zoom = std.math.clamp(@min(@min(zx, zy), 1.0), low, 1.0);
 
         self.pan = .{
             .x = (canvas.x - content.x * self.zoom) * 0.5 - b.min.x * self.zoom,
@@ -690,9 +837,39 @@ pub const Editor = struct {
         const rows = @max(desc.inputs.len, desc.outputs.len);
         const title_h = font + self.style.node_padding;
         const row_h = font + self.style.row_gap;
-        const height = title_h + self.style.node_padding +
+        var height = title_h + self.style.node_padding +
             @as(f32, @floatFromInt(rows)) * row_h + self.style.node_padding;
+        if (desc.body) |body| {
+            if (body.height > 0) height += body.height + self.style.node_padding;
+        }
         return .{ .x = self.style.node_width, .y = height };
+    }
+
+    /// Scale the padding and spacing metrics with the canvas zoom so body
+    /// widgets keep the same proportions as their scaled font.
+    fn pushBodyStyleVars(self: *const Editor) void {
+        const scale = self.zoom;
+        const st = ig.igGetStyle().*;
+        ig.igPushStyleVarImVec2(ig.ImGuiStyleVar_FramePadding, .{ .x = st.FramePadding.x * scale, .y = st.FramePadding.y * scale });
+        ig.igPushStyleVarImVec2(ig.ImGuiStyleVar_ItemSpacing, .{ .x = st.ItemSpacing.x * scale, .y = st.ItemSpacing.y * scale });
+        ig.igPushStyleVarImVec2(ig.ImGuiStyleVar_ItemInnerSpacing, .{ .x = st.ItemInnerSpacing.x * scale, .y = st.ItemInnerSpacing.y * scale });
+        ig.igPushStyleVarImVec2(ig.ImGuiStyleVar_CellPadding, .{ .x = st.CellPadding.x * scale, .y = st.CellPadding.y * scale });
+        ig.igPushStyleVar(ig.ImGuiStyleVar_GrabMinSize, st.GrabMinSize * scale);
+        ig.igPushStyleVar(ig.ImGuiStyleVar_IndentSpacing, st.IndentSpacing * scale);
+        ig.igPushStyleVar(ig.ImGuiStyleVar_ScrollbarSize, st.ScrollbarSize * scale);
+    }
+
+    /// Height of a body made of `text_rows` plain text lines and `frame_rows`
+    /// framed widgets, in graph units. Callers use it to declare `Body.height`
+    /// from their widget layout.
+    pub fn bodyHeightFor(self: *const Editor, text_rows: usize, frame_rows: usize) f32 {
+        _ = self;
+        const total = text_rows + frame_rows;
+        if (total == 0) return 0;
+        const st = ig.igGetStyle().*;
+        return @as(f32, @floatFromInt(text_rows)) * ig.igGetFontSize() +
+            @as(f32, @floatFromInt(frame_rows)) * ig.igGetFrameHeight() +
+            @as(f32, @floatFromInt(total - 1)) * st.ItemSpacing.y;
     }
 
     fn registerPins(self: *Editor, desc: NodeDesc, pos: Vec2, size: Vec2, font: f32) void {
@@ -1245,9 +1422,9 @@ test "headless: wheel zoom keeps the point under the cursor fixed" {
 
     // zoom is clamped
     editor.setZoom(1e6);
-    try std.testing.expectEqual(editor.style.zoom_max, editor.zoomValue());
+    try std.testing.expectEqual(editor.style.zoom_stops[editor.style.zoom_stops.len - 1], editor.zoomValue());
     editor.setZoom(1e-6);
-    try std.testing.expectEqual(editor.style.zoom_min, editor.zoomValue());
+    try std.testing.expectEqual(editor.style.zoom_stops[0], editor.zoomValue());
 }
 
 test "headless: node drag and fit respect zoom" {
@@ -1476,4 +1653,219 @@ test "headless: ctrl+drag and middle-drag pan the canvas" {
     const after_middle = editor.panValue();
     try std.testing.expectApproxEqAbs(after_ctrl.x - 20, after_middle.x, 0.01);
     try std.testing.expectApproxEqAbs(after_ctrl.y - 10, after_middle.y, 0.01);
+}
+
+test "headless: node body widgets take input and resize the card" {
+    const ctx = ig.igCreateContext(null);
+    defer ig.igDestroyContext(ctx);
+    ig.igSetCurrentContext(ctx);
+
+    const io = ig.igGetIO();
+    io.*.DisplaySize = .{ .x = 800, .y = 600 };
+    io.*.DeltaTime = 1.0 / 60.0;
+    io.*.ConfigInputTrickleEventQueue = false;
+    _ = ig.ImFontAtlas_Build(io.*.Fonts);
+
+    var editor = Editor.init(std.testing.allocator);
+    defer editor.deinit();
+
+    const BodyState = struct {
+        value: bool = false,
+        clicks: usize = 0,
+
+        fn draw(ctx_ptr: *anyopaque, frame: BodyFrame) void {
+            _ = frame;
+            const self: *@This() = @ptrCast(@alignCast(ctx_ptr));
+            var value = self.value;
+            if (ig.igCheckbox("##toggle", &value)) {
+                self.value = value;
+                self.clicks += 1;
+            }
+        }
+    };
+
+    var body_state = BodyState{};
+    var pos = Vec2{ .x = 40, .y = 40 };
+
+    const frames = struct {
+        fn run(ed: *Editor, state: *BodyState, p: *Vec2, mouse: Vec2, button: ?bool) void {
+            const gui_io = ig.igGetIO();
+            ig.ImGuiIO_AddMousePosEvent(gui_io, mouse.x, mouse.y);
+            if (button) |down| ig.ImGuiIO_AddMouseButtonEvent(gui_io, 0, down);
+
+            ig.igNewFrame();
+            ig.igSetNextWindowPos(.{ .x = 0, .y = 0 }, ig.ImGuiCond_Always);
+            ig.igSetNextWindowSize(.{ .x = 800, .y = 600 }, ig.ImGuiCond_Always);
+            _ = ig.igBegin("test", null, ig.ImGuiWindowFlags_NoTitleBar | ig.ImGuiWindowFlags_NoResize | ig.ImGuiWindowFlags_NoMove | ig.ImGuiWindowFlags_NoSavedSettings);
+            ed.begin(.{ .min = .{ .x = 0, .y = 0 }, .max = .{ .x = 800, .y = 600 } });
+            p.* = ed.node(.{
+                .id = 1,
+                .pos = p.*,
+                .title = "a",
+                .body = .{ .ctx = state, .draw = BodyState.draw, .height = 24 },
+            });
+            ed.end();
+            ig.igEnd();
+            ig.igRender();
+        }
+    }.run;
+
+    // establish layout
+    frames(&editor, &body_state, &pos, .{ .x = 0, .y = 0 }, null);
+    const body = editor.bodyScreenRect(1) orelse return error.MissingBodyRect;
+    try std.testing.expectApproxEqAbs(@as(f32, 180), body.size().x, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 24), body.size().y, 0.01);
+
+    // the card grew by the declared body height plus the bottom padding
+    const card = editor.nodeScreenRect(1) orelse return error.MissingNodeRect;
+    try std.testing.expectApproxEqAbs(body.max.y + editor.style.node_padding, card.max.y, 0.01);
+
+    // a click on the checkbox reaches the widget. The first click after the
+    // window gains focus is consumed by ImGui's nav-init request, which is
+    // exactly the warm-up the app gets from clicking the canvas first.
+    const target = body.min.add(.{ .x = 8, .y = 8 });
+    var attempts: usize = 0;
+    while (!body_state.value and attempts < 2) : (attempts += 1) {
+        frames(&editor, &body_state, &pos, target, true);
+        frames(&editor, &body_state, &pos, target, false);
+    }
+    try std.testing.expect(body_state.value);
+    try std.testing.expect(body_state.clicks >= 1);
+
+    // pressing the widget and dragging must not drag the node
+    frames(&editor, &body_state, &pos, target, true);
+    frames(&editor, &body_state, &pos, target.add(.{ .x = 30, .y = 20 }), true);
+    frames(&editor, &body_state, &pos, target.add(.{ .x = 30, .y = 20 }), false);
+    try std.testing.expectApproxEqAbs(@as(f32, 40), pos.x, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 40), pos.y, 0.01);
+    try std.testing.expect(editor.takeLinkEdit() == null);
+
+    // empty body space is still canvas: dragging below the widget moves the node
+    const blank = body.min.add(.{ .x = 10, .y = 20 });
+    frames(&editor, &body_state, &pos, blank, true);
+    frames(&editor, &body_state, &pos, blank.add(.{ .x = 10, .y = 0 }), true);
+    frames(&editor, &body_state, &pos, blank.add(.{ .x = 10, .y = 0 }), false);
+    try std.testing.expectApproxEqAbs(@as(f32, 50), pos.x, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 40), pos.y, 0.01);
+}
+
+test "headless: body rows lay out from the body origin" {
+    const ctx = ig.igCreateContext(null);
+    defer ig.igDestroyContext(ctx);
+    ig.igSetCurrentContext(ctx);
+
+    const io = ig.igGetIO();
+    io.*.DisplaySize = .{ .x = 800, .y = 600 };
+    io.*.DeltaTime = 1.0 / 60.0;
+    io.*.ConfigInputTrickleEventQueue = false;
+    _ = ig.ImFontAtlas_Build(io.*.Fonts);
+
+    var editor = Editor.init(std.testing.allocator);
+    defer editor.deinit();
+
+    const BodyState = struct {
+        first: bool = false,
+        second: bool = false,
+
+        fn draw(ctx_ptr: *anyopaque, frame: BodyFrame) void {
+            _ = frame;
+            const self: *@This() = @ptrCast(@alignCast(ctx_ptr));
+            _ = ig.igCheckbox("##first", &self.first);
+            _ = ig.igCheckbox("##second", &self.second);
+        }
+    };
+
+    var body_state = BodyState{};
+    var pos = Vec2{ .x = 40, .y = 40 };
+
+    const frames = struct {
+        fn run(ed: *Editor, state: *BodyState, p: *Vec2, mouse: Vec2, button: ?bool) void {
+            const gui_io = ig.igGetIO();
+            ig.ImGuiIO_AddMousePosEvent(gui_io, mouse.x, mouse.y);
+            if (button) |down| ig.ImGuiIO_AddMouseButtonEvent(gui_io, 0, down);
+
+            ig.igNewFrame();
+            ig.igSetNextWindowPos(.{ .x = 0, .y = 0 }, ig.ImGuiCond_Always);
+            ig.igSetNextWindowSize(.{ .x = 800, .y = 600 }, ig.ImGuiCond_Always);
+            _ = ig.igBegin("test", null, ig.ImGuiWindowFlags_NoTitleBar | ig.ImGuiWindowFlags_NoResize | ig.ImGuiWindowFlags_NoMove | ig.ImGuiWindowFlags_NoSavedSettings);
+            ed.begin(.{ .min = .{ .x = 0, .y = 0 }, .max = .{ .x = 800, .y = 600 } });
+            p.* = ed.node(.{
+                .id = 1,
+                .pos = p.*,
+                .title = "a",
+                .body = .{ .ctx = state, .draw = BodyState.draw, .height = 48 },
+            });
+            ed.end();
+            ig.igEnd();
+            ig.igRender();
+        }
+    }.run;
+
+    frames(&editor, &body_state, &pos, .{ .x = 0, .y = 0 }, null);
+    const body = editor.bodyScreenRect(1) orelse return error.MissingBodyRect;
+
+    // the second row must start at the body's left edge, not the window's:
+    // click it where the body layout puts it
+    const row_height = ig.igGetFrameHeight() + ig.igGetStyle().*.ItemSpacing.y;
+    const target = body.min.add(.{ .x = 8, .y = row_height + 8 });
+    var attempts: usize = 0;
+    while (!body_state.second and attempts < 2) : (attempts += 1) {
+        frames(&editor, &body_state, &pos, target, true);
+        frames(&editor, &body_state, &pos, target, false);
+    }
+    try std.testing.expect(body_state.second);
+    try std.testing.expect(!body_state.first);
+    try std.testing.expectApproxEqAbs(@as(f32, 40), pos.x, 0.01);
+    try std.testing.expectApproxEqAbs(@as(f32, 40), pos.y, 0.01);
+}
+
+test "zoom steps through the configured stops" {
+    const ctx = ig.igCreateContext(null);
+    defer ig.igDestroyContext(ctx);
+    ig.igSetCurrentContext(ctx);
+
+    const io = ig.igGetIO();
+    io.*.DisplaySize = .{ .x = 800, .y = 600 };
+    io.*.DeltaTime = 1.0 / 60.0;
+    _ = ig.ImFontAtlas_Build(io.*.Fonts);
+
+    var editor = Editor.init(std.testing.allocator);
+    defer editor.deinit();
+    const canvas = Rect{ .min = .{ .x = 0, .y = 0 }, .max = .{ .x = 800, .y = 600 } };
+
+    const step = struct {
+        fn run(ed: *Editor, canvas_rect: Rect, wheel: f32) void {
+            const gui_io = ig.igGetIO();
+            ig.ImGuiIO_AddMousePosEvent(gui_io, 400, 300);
+            ig.ImGuiIO_AddMouseWheelEvent(gui_io, 0, wheel);
+
+            ig.igNewFrame();
+            ig.igSetNextWindowPos(.{ .x = 0, .y = 0 }, ig.ImGuiCond_Always);
+            ig.igSetNextWindowSize(.{ .x = canvas_rect.max.x, .y = canvas_rect.max.y }, ig.ImGuiCond_Always);
+            _ = ig.igBegin("test", null, ig.ImGuiWindowFlags_NoTitleBar | ig.ImGuiWindowFlags_NoResize | ig.ImGuiWindowFlags_NoMove | ig.ImGuiWindowFlags_NoSavedSettings);
+            ed.begin(canvas_rect);
+            ed.end();
+            ig.igEnd();
+            ig.igRender();
+        }
+    }.run;
+
+    const stops = editor.style.zoom_stops;
+    var index: usize = 0;
+    while (stops[index] != 1.0) : (index += 1) {}
+    try std.testing.expectEqual(@as(f32, 1), editor.zoomValue());
+
+    step(&editor, canvas, 0); // establish hover
+    step(&editor, canvas, 1);
+    try std.testing.expectEqual(stops[index + 1], editor.zoomValue());
+    step(&editor, canvas, 1);
+    try std.testing.expectEqual(stops[index + 2], editor.zoomValue());
+    step(&editor, canvas, -1);
+    try std.testing.expectEqual(stops[index + 1], editor.zoomValue());
+
+    // clamping snaps to the end stops
+    editor.setZoom(1000);
+    try std.testing.expectEqual(stops[stops.len - 1], editor.zoomValue());
+    editor.setZoom(0.0001);
+    try std.testing.expectEqual(stops[0], editor.zoomValue());
 }
