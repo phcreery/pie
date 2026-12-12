@@ -1,9 +1,79 @@
+const std = @import("std");
 const gpu = @import("gpu");
 const ui = @import("ui.zig");
 
 const ColorProfile = @import("ColorProfile.zig");
 pub const ImgParams = @import("ImgParams.zig");
 pub const ImgParamsGpu = ImgParams.ImgParamsGpu;
+
+/// The type of data stored in a buffer or texture element. Sockets may declare
+/// `.any` and take the concrete type from the connection.
+pub const DataType = enum {
+    u8,
+    u16,
+    u32,
+    i32,
+    f16,
+    f32,
+    any,
+
+    /// Bytes per scalar element.
+    pub fn elementSize(self: DataType) u32 {
+        return switch (self) {
+            .u8 => 1,
+            .u16, .f16 => 2,
+            .u32, .i32, .f32 => 4,
+            .any => 1,
+        };
+    }
+
+    /// The GPU-side scalar type. Only a resolved socket can produce one.
+    pub fn toGPU(self: DataType) error{UnresolvedDatatype}!gpu.DataType {
+        return switch (self) {
+            .u8 => .u8,
+            .u16 => .u16,
+            .u32 => .u32,
+            .i32 => .i32,
+            .f16 => .f16,
+            .f32 => .f32,
+            .any => error.UnresolvedDatatype,
+        };
+    }
+};
+
+/// What a socket carries: a texture with a channel layout, a storage buffer, or
+/// a wildcard resolved from the connection. Only the texture case has a GPU
+/// representation; the pipeline switches on the tag before allocating.
+pub const Resource = union(enum) {
+    texture: gpu.Channels,
+    buffer,
+    any,
+
+    /// GPU channel layout for a texture socket.
+    pub fn toGPUChannels(self: Resource) error{NoTextureRepresentation}!gpu.Channels {
+        return switch (self) {
+            .texture => |channels| channels,
+            .buffer, .any => error.NoTextureRepresentation,
+        };
+    }
+
+    /// Channel layout for textures, the tag name for buffers/wildcards.
+    pub fn name(self: Resource) []const u8 {
+        return switch (self) {
+            .texture => |channels| @tagName(channels),
+            .buffer, .any => @tagName(self),
+        };
+    }
+
+    /// Tag-and-payload equality; `==` is not defined for unions.
+    pub fn eql(a: Resource, b: Resource) bool {
+        if (std.meta.activeTag(a) != std.meta.activeTag(b)) return false;
+        return switch (a) {
+            .texture => |channels| channels == b.texture,
+            .buffer, .any => true,
+        };
+    }
+};
 
 /// How a parameter's value bytes are encoded.
 pub const ParamType = enum {
@@ -60,8 +130,8 @@ pub const SocketType = enum {
 pub const SocketDesc = struct {
     name: []const u8,
     access: SocketType,
-    resource: gpu.Resource,
-    datatype: gpu.DataType,
+    resource: Resource,
+    datatype: DataType,
     color_profile: ?ColorProfile = null,
 };
 

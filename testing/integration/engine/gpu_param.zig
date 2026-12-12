@@ -10,19 +10,19 @@ const ComputePipeline = pie.gpu.ComputePipeline;
 const Texture = pie.gpu.Texture;
 const Bindings = pie.gpu.Bindings;
 const Fmt = struct {
-    resource: pie.gpu.Resource,
+    channels: pie.gpu.Channels,
     datatype: pie.gpu.DataType,
 
     fn bpp(self: Fmt) u32 {
-        return self.resource.channels() * self.datatype.elementSize();
+        return self.channels.count() * self.datatype.elementSize();
     }
 
-    fn channels(self: Fmt) u32 {
-        return self.resource.channels();
+    fn count(self: Fmt) u32 {
+        return self.channels.count();
     }
 };
 
-const rgba16f: Fmt = .{ .resource = .rgba, .datatype = .f16 };
+const rgba16f: Fmt = .{ .channels = .rgba, .datatype = .f16 };
 const BindGroupLayoutEntry = pie.gpu.BindGroupLayoutEntry;
 const BindGroupEntry = pie.gpu.BindGroupEntry;
 const MAX_BINDINGS = pie.gpu.MAX_BINDINGS;
@@ -61,11 +61,11 @@ test "simple compute test with parameters" {
         \\    textureStore(output, coords, pixel);
         \\}
     ;
-    const shader = Shader.compile(&gpu, .{ .wgsl = shader_code }) catch unreachable;
+    const shader = Shader.compile(allocator, &gpu, .{ .wgsl = shader_code }) catch unreachable;
 
     var layout_group_0_binding: [MAX_BINDINGS]?BindGroupLayoutEntry = @splat(null);
-    layout_group_0_binding[0] = .{ .texture = .{ .access = .read, .resource = .rgba, .datatype = .f16 } };
-    layout_group_0_binding[1] = .{ .texture = .{ .access = .write, .resource = .rgba, .datatype = .f16 } };
+    layout_group_0_binding[0] = .{ .texture = .{ .access = .read, .channels = .rgba, .datatype = .f16 } };
+    layout_group_0_binding[1] = .{ .texture = .{ .access = .write, .channels = .rgba, .datatype = .f16 } };
 
     var layout_group_1_binding: [MAX_BINDINGS]?BindGroupLayoutEntry = @splat(null);
     layout_group_1_binding[0] = .{ .buffer = .{ .binding_type = .storage } };
@@ -87,9 +87,9 @@ test "simple compute test with parameters" {
     defer param_buffer.deinit();
 
     // TEXTURES
-    var texture_in = try Texture.init(&gpu, "in", source_format.resource, source_format.datatype, roi);
+    var texture_in = try Texture.init(&gpu, "in", source_format.channels, source_format.datatype, roi);
     defer texture_in.deinit();
-    var texture_out = try Texture.init(&gpu, "out", destination_format.resource, destination_format.datatype, roi);
+    var texture_out = try Texture.init(&gpu, "out", destination_format.channels, destination_format.datatype, roi);
     defer texture_out.deinit();
 
     // BINDINGS
@@ -112,7 +112,7 @@ test "simple compute test with parameters" {
     defer upload_fba.deinit(allocator);
     var upload_allocator = upload_fba.allocator();
     // pre-allocate to induce a change in offset
-    const induced_buf = try upload_allocator.alignedAlloc(f16, pie.gpu.COPY_BUFFER_ALIGNMENT, roi.w * roi.h * source_format.channels());
+    const induced_buf = try upload_allocator.alignedAlloc(f16, pie.gpu.COPY_BUFFER_ALIGNMENT, roi.w * roi.h * source_format.count());
     const induced_offset = @intFromPtr(induced_buf.ptr) - @intFromPtr(upload_fba.ptr);
     std.log.info("Upload induced offset: {d}", .{induced_offset});
 
@@ -127,13 +127,13 @@ test "simple compute test with parameters" {
     std.log.info("Upload params offset: {d}", .{param_offset});
 
     // PREP UPLOAD
-    const src_buf = try upload_allocator.alignedAlloc(f16, pie.gpu.COPY_BUFFER_ALIGNMENT, roi.w * roi.h * source_format.channels());
+    const src_buf = try upload_allocator.alignedAlloc(f16, pie.gpu.COPY_BUFFER_ALIGNMENT, roi.w * roi.h * source_format.count());
     const src_offset = @intFromPtr(src_buf.ptr) - @intFromPtr(upload_fba.ptr);
 
     std.log.info("Upload texture offset: {d}", .{src_offset});
 
     // PREP DOWNLOAD
-    const dest_buf = try download_allocator.alignedAlloc(f16, pie.gpu.COPY_BUFFER_ALIGNMENT, roi.w * roi.h * destination_format.channels());
+    const dest_buf = try download_allocator.alignedAlloc(f16, pie.gpu.COPY_BUFFER_ALIGNMENT, roi.w * roi.h * destination_format.count());
     const dest_offset = @intFromPtr(dest_buf.ptr) - @intFromPtr(download_fba.ptr);
 
     // UPLOAD

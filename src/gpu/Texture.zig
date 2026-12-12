@@ -2,30 +2,29 @@ const std = @import("std");
 const wgpu = @import("wgpu_zig");
 const gpu_types = @import("types.zig");
 const ROI = gpu_types.ROI;
-const Resource = gpu_types.Resource;
+const Channels = gpu_types.Channels;
 const DataType = gpu_types.DataType;
 const GPU = @import("GPU.zig");
 
 const slog = std.log.scoped(.gpu);
 
 texture: wgpu.Texture,
-resource: Resource,
+channels: Channels,
 datatype: DataType,
 roi: ROI,
 
 const Self = @This();
 
-/// Map a socket resource and datatype to the WebGPU texture format. Buffers
-/// and wildcards have no texture representation.
-pub fn toWGPUFormat(resource: Resource, datatype: DataType) !wgpu.Texture.Format {
-    return switch (resource) {
+/// Map a channel layout and datatype to the WebGPU texture format.
+pub fn toWGPUFormat(channels: Channels, datatype: DataType) !wgpu.Texture.Format {
+    return switch (channels) {
         .rgba => switch (datatype) {
             .f16 => .rgba16_float,
             .u16 => .rgba16_uint,
             .f32 => .rgba32_float,
             .u32 => .rgba32_uint,
             .i32 => .rgba32_sint,
-            .u8, .any => error.UnsupportedFormat,
+            .u8 => error.UnsupportedFormat,
         },
         .r, .rggb => switch (datatype) {
             .u8 => .r8_uint,
@@ -34,22 +33,19 @@ pub fn toWGPUFormat(resource: Resource, datatype: DataType) !wgpu.Texture.Format
             .f32 => .r32_float,
             .u32 => .r32_uint,
             .i32 => .r32_sint,
-            .any => error.UnsupportedFormat,
         },
-        .buffer => error.NotATexture,
-        .any => error.UnresolvedFormat,
     };
 }
 
 /// The bind-group sample type for a readable texture.
-pub fn toWGPUSampleType(resource: Resource, datatype: DataType) !wgpu.BindGroupLayout.TextureSampleType {
-    return switch (resource) {
+pub fn toWGPUSampleType(channels: Channels, datatype: DataType) !wgpu.BindGroupLayout.TextureSampleType {
+    return switch (channels) {
         .rgba => switch (datatype) {
             .f16 => .float,
             .u16, .u32 => .uint,
             .i32 => .sint,
             .f32 => .unfilterable_float,
-            .u8, .any => error.UnsupportedFormat,
+            .u8 => error.UnsupportedFormat,
         },
         .r, .rggb => switch (datatype) {
             .u8, .u16, .u32 => .uint,
@@ -58,15 +54,12 @@ pub fn toWGPUSampleType(resource: Resource, datatype: DataType) !wgpu.BindGroupL
             // r32_float is not filterable in WebGPU, so it must bind as an
             // unfilterable-float sample type.
             .f32 => .unfilterable_float,
-            .any => error.UnsupportedFormat,
         },
-        .buffer => error.NotATexture,
-        .any => error.UnresolvedFormat,
     };
 }
 
-pub fn init(gpu: *GPU, name: []const u8, resource: Resource, datatype: DataType, roi: ROI) !Self {
-    slog.debug("Creating texture {s}/{s} of size {d}x{d}", .{ @tagName(resource), @tagName(datatype), roi.w, roi.h });
+pub fn init(gpu: *GPU, name: []const u8, channels: Channels, datatype: DataType, roi: ROI) !Self {
+    slog.debug("Creating texture {s}/{s} of size {d}x{d}", .{ @tagName(channels), @tagName(datatype), roi.w, roi.h });
 
     const usage: wgpu.Texture.Usage = .{
         .storage_binding = true,
@@ -88,13 +81,13 @@ pub fn init(gpu: *GPU, name: []const u8, resource: Resource, datatype: DataType,
         .mip_level_count = 1,
         .sample_count = 1,
         .dimension = .@"2d",
-        .format = try toWGPUFormat(resource, datatype),
+        .format = try toWGPUFormat(channels, datatype),
         .usage = usage,
     });
     errdefer texture.deinit();
     return Self{
         .texture = texture,
-        .resource = resource,
+        .channels = channels,
         .datatype = datatype,
         .roi = roi,
     };

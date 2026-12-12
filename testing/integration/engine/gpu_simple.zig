@@ -10,19 +10,19 @@ const ComputePipeline = pie.gpu.ComputePipeline;
 const Texture = pie.gpu.Texture;
 const Bindings = pie.gpu.Bindings;
 const Fmt = struct {
-    resource: pie.gpu.Resource,
+    channels: pie.gpu.Channels,
     datatype: pie.gpu.DataType,
 
     fn bpp(self: Fmt) u32 {
-        return self.resource.channels() * self.datatype.elementSize();
+        return self.channels.count() * self.datatype.elementSize();
     }
 
-    fn channels(self: Fmt) u32 {
-        return self.resource.channels();
+    fn count(self: Fmt) u32 {
+        return self.channels.count();
     }
 };
 
-const rgba16f: Fmt = .{ .resource = .rgba, .datatype = .f16 };
+const rgba16f: Fmt = .{ .channels = .rgba, .datatype = .f16 };
 const BindGroupLayoutEntry = pie.gpu.BindGroupLayoutEntry;
 const BindGroupEntry = pie.gpu.BindGroupEntry;
 
@@ -60,11 +60,11 @@ test "simple compute test" {
         \\    textureStore(output, coords, pixel);
         \\}
     ;
-    const shader = Shader.compile(&gpu, .{ .wgsl = shader_code }) catch unreachable;
+    const shader = Shader.compile(allocator, &gpu, .{ .wgsl = shader_code }) catch unreachable;
 
     var layout_group_0_binding: [pie.gpu.MAX_BINDINGS]?BindGroupLayoutEntry = @splat(null);
-    layout_group_0_binding[0] = .{ .texture = .{ .access = .read, .resource = .rgba, .datatype = .f16 } };
-    layout_group_0_binding[1] = .{ .texture = .{ .access = .write, .resource = .rgba, .datatype = .f16 } };
+    layout_group_0_binding[0] = .{ .texture = .{ .access = .read, .channels = .rgba, .datatype = .f16 } };
+    layout_group_0_binding[1] = .{ .texture = .{ .access = .write, .channels = .rgba, .datatype = .f16 } };
 
     var layout_group: [pie.gpu.MAX_BIND_GROUPS]?[pie.gpu.MAX_BINDINGS]?BindGroupLayoutEntry = @splat(null);
     layout_group[0] = layout_group_0_binding;
@@ -73,10 +73,10 @@ test "simple compute test" {
     defer compute_pipeline.deinit();
 
     // MEMORY
-    var texture_in = try Texture.init(&gpu, "in", source_format.resource, source_format.datatype, roi);
+    var texture_in = try Texture.init(&gpu, "in", source_format.channels, source_format.datatype, roi);
     defer texture_in.deinit();
 
-    var texture_out = try Texture.init(&gpu, "out", destination_format.resource, destination_format.datatype, roi);
+    var texture_out = try Texture.init(&gpu, "out", destination_format.channels, destination_format.datatype, roi);
     defer texture_out.deinit();
 
     var bind_group_0_binds: [pie.gpu.MAX_BINDINGS]?BindGroupEntry = @splat(null);
@@ -94,19 +94,19 @@ test "simple compute test" {
     defer upload_fba.deinit(allocator);
     var upload_allocator = upload_fba.allocator();
     // pre-allocate to intentionally induce a change in offset
-    _ = try upload_allocator.alloc(f16, roi.w * roi.h * source_format.channels());
+    _ = try upload_allocator.alloc(f16, roi.w * roi.h * source_format.count());
 
     var download_fba = try download.fixedBufferAllocator(allocator);
     defer download_fba.deinit(allocator);
     var download_allocator = download_fba.allocator();
 
     // PREP UPLOAD
-    const upload_buf = try upload_allocator.alignedAlloc(f16, pie.gpu.COPY_BUFFER_ALIGNMENT, roi.w * roi.h * source_format.channels());
+    const upload_buf = try upload_allocator.alignedAlloc(f16, pie.gpu.COPY_BUFFER_ALIGNMENT, roi.w * roi.h * source_format.count());
     const upload_offset = @intFromPtr(upload_buf.ptr) - @intFromPtr(upload_fba.ptr);
     std.log.info("Upload offset: {d}", .{upload_offset});
 
     // PREP DOWNLOAD
-    const download_buf = try download_allocator.alignedAlloc(f16, pie.gpu.COPY_BUFFER_ALIGNMENT, roi.w * roi.h * destination_format.channels());
+    const download_buf = try download_allocator.alignedAlloc(f16, pie.gpu.COPY_BUFFER_ALIGNMENT, roi.w * roi.h * destination_format.count());
     const download_offset = @intFromPtr(download_buf.ptr) - @intFromPtr(download_fba.ptr);
 
     // UPLOAD

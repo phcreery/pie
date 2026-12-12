@@ -11,21 +11,21 @@ const Shader = pie.gpu.Shader;
 const ComputePipeline = pie.gpu.ComputePipeline;
 const Texture = pie.gpu.Texture;
 const Fmt = struct {
-    resource: pie.gpu.Resource,
+    channels: pie.gpu.Channels,
     datatype: pie.gpu.DataType,
 
     fn bpp(self: Fmt) u32 {
-        return self.resource.channels() * self.datatype.elementSize();
+        return self.channels.count() * self.datatype.elementSize();
     }
 
-    fn channels(self: Fmt) u32 {
-        return self.resource.channels();
+    fn count(self: Fmt) u32 {
+        return self.channels.count();
     }
 };
 
-const rgba16f: Fmt = .{ .resource = .rgba, .datatype = .f16 };
-const r16f: Fmt = .{ .resource = .r, .datatype = .f16 };
-const rgba16u: Fmt = .{ .resource = .rgba, .datatype = .u16 };
+const rgba16f: Fmt = .{ .channels = .rgba, .datatype = .f16 };
+const r16f: Fmt = .{ .channels = .r, .datatype = .f16 };
+const rgba16u: Fmt = .{ .channels = .rgba, .datatype = .u16 };
 const Bindings = pie.gpu.Bindings;
 const BindGroupEntry = pie.gpu.BindGroupEntry;
 const BindGroupLayoutEntry = pie.gpu.BindGroupLayoutEntry;
@@ -165,8 +165,8 @@ test "load raw, demosaic, save" {
 
     // UPLOAD
     upload.map();
-    @memcpy(upload_buf_upper, @as([*]u8, @ptrCast(@alignCast(init_contents_u16[0 .. roi_in_upper.w * roi_in_upper.h * source_format.channels()]))));
-    @memcpy(upload_buf_lower, @as([*]u8, @ptrCast(@alignCast(init_contents_u16[roi_in_upper.w * roi_in_upper.h * source_format.channels() ..]))));
+    @memcpy(upload_buf_upper, @as([*]u8, @ptrCast(@alignCast(init_contents_u16[0 .. roi_in_upper.w * roi_in_upper.h * source_format.count()]))));
+    @memcpy(upload_buf_lower, @as([*]u8, @ptrCast(@alignCast(init_contents_u16[roi_in_upper.w * roi_in_upper.h * source_format.count() ..]))));
     upload.unmap();
 
     var encoder = try pie.gpu.Encoder.start(&gpu);
@@ -202,12 +202,12 @@ test "load raw, demosaic, save" {
         \\    textureStore(output, coords, pxf);
         \\}
     ;
-    var shader_convert = try Shader.compile(&gpu, .{ .wgsl = convert });
+    var shader_convert = try Shader.compile(allocator, &gpu, .{ .wgsl = convert });
     defer shader_convert.deinit();
 
     var layout_group_0_binding_convert: [pie.gpu.MAX_BINDINGS]?BindGroupLayoutEntry = @splat(null);
-    layout_group_0_binding_convert[0] = .{ .texture = .{ .access = .read, .resource = .rgba, .datatype = .u16 } };
-    layout_group_0_binding_convert[1] = .{ .texture = .{ .access = .write, .resource = .rgba, .datatype = .f16 } };
+    layout_group_0_binding_convert[0] = .{ .texture = .{ .access = .read, .channels = .rgba, .datatype = .u16 } };
+    layout_group_0_binding_convert[1] = .{ .texture = .{ .access = .write, .channels = .rgba, .datatype = .f16 } };
 
     var layout_group_convert: [pie.gpu.MAX_BIND_GROUPS]?[pie.gpu.MAX_BINDINGS]?BindGroupLayoutEntry = @splat(null);
     layout_group_convert[0] = layout_group_0_binding_convert;
@@ -216,10 +216,10 @@ test "load raw, demosaic, save" {
     defer convert_compute_pipeline.deinit();
 
     // UPPER MEMORY
-    var texture_upper_in = try Texture.init(&gpu, "upper_in", layout_group_0_binding_convert[0].?.texture.?.resource, layout_group_0_binding_convert[0].?.texture.?.datatype, roi_in_upper);
+    var texture_upper_in = try Texture.init(&gpu, "upper_in", layout_group_0_binding_convert[0].?.texture.?.channels, layout_group_0_binding_convert[0].?.texture.?.datatype, roi_in_upper);
     defer texture_upper_in.deinit();
 
-    var texture_upper_out = try Texture.init(&gpu, "upper_out", layout_group_0_binding_convert[1].?.texture.?.resource, layout_group_0_binding_convert[1].?.texture.?.datatype, roi_out_upper);
+    var texture_upper_out = try Texture.init(&gpu, "upper_out", layout_group_0_binding_convert[1].?.texture.?.channels, layout_group_0_binding_convert[1].?.texture.?.datatype, roi_out_upper);
     defer texture_upper_out.deinit();
 
     var bind_group_0_binds_upper_convert: [pie.gpu.MAX_BINDINGS]?BindGroupEntry = @splat(null);
@@ -233,10 +233,10 @@ test "load raw, demosaic, save" {
     defer bindings_upper.deinit();
 
     // LOWER MEMORY
-    var texture_lower_in = try Texture.init(&gpu, "lower_in", layout_group_0_binding_convert[0].?.texture.?.resource, layout_group_0_binding_convert[0].?.texture.?.datatype, roi_in_lower);
+    var texture_lower_in = try Texture.init(&gpu, "lower_in", layout_group_0_binding_convert[0].?.texture.?.channels, layout_group_0_binding_convert[0].?.texture.?.datatype, roi_in_lower);
     defer texture_lower_in.deinit();
 
-    var texture_lower_out = try Texture.init(&gpu, "lower_out", layout_group_0_binding_convert[1].?.texture.?.resource, layout_group_0_binding_convert[1].?.texture.?.datatype, roi_out_lower);
+    var texture_lower_out = try Texture.init(&gpu, "lower_out", layout_group_0_binding_convert[1].?.texture.?.channels, layout_group_0_binding_convert[1].?.texture.?.datatype, roi_out_lower);
     defer texture_lower_out.deinit();
 
     var bind_group_0_binds_lower_convert: [pie.gpu.MAX_BINDINGS]?BindGroupEntry = @splat(null);
@@ -410,12 +410,12 @@ test "load raw, demosaic, save" {
         \\    textureStore(output, coords, rgba);
         \\}
     ;
-    var shader_demosaic = try Shader.compile(&gpu, .{ .wgsl = demosaic_packed });
+    var shader_demosaic = try Shader.compile(allocator, &gpu, .{ .wgsl = demosaic_packed });
     defer shader_demosaic.deinit();
 
     var layout_group_0_binding: [pie.gpu.MAX_BINDINGS]?BindGroupLayoutEntry = @splat(null);
-    layout_group_0_binding[0] = .{ .texture = .{ .access = .read, .resource = .rgba, .datatype = .f16 } };
-    layout_group_0_binding[1] = .{ .texture = .{ .access = .write, .resource = .rgba, .datatype = .f16 } };
+    layout_group_0_binding[0] = .{ .texture = .{ .access = .read, .channels = .rgba, .datatype = .f16 } };
+    layout_group_0_binding[1] = .{ .texture = .{ .access = .write, .channels = .rgba, .datatype = .f16 } };
 
     var layout_group: [pie.gpu.MAX_BIND_GROUPS]?[pie.gpu.MAX_BINDINGS]?BindGroupLayoutEntry = @splat(null);
     layout_group[0] = layout_group_0_binding;
@@ -428,7 +428,7 @@ test "load raw, demosaic, save" {
     // defer texture_upper_in2.deinit();
     // gpu.enqueueCopyTextureToTexture(&texture_upper_out, &texture_upper_in2, roi_in_upper) catch unreachable;
 
-    var texture_upper_out2 = try Texture.init(&gpu, "upper_out2", layout_group_0_binding[1].?.texture.?.resource, layout_group_0_binding[1].?.texture.?.datatype, roi_out_upper);
+    var texture_upper_out2 = try Texture.init(&gpu, "upper_out2", layout_group_0_binding[1].?.texture.?.channels, layout_group_0_binding[1].?.texture.?.datatype, roi_out_upper);
     defer texture_upper_out2.deinit();
 
     var bind_group_0_binds_upper: [pie.gpu.MAX_BINDINGS]?BindGroupEntry = @splat(null);
@@ -447,7 +447,7 @@ test "load raw, demosaic, save" {
     // defer texture_lower_in2.deinit();
     // gpu.enqueueCopyTextureToTexture(&texture_lower_out, &texture_lower_in2, roi_in_lower) catch unreachable;
 
-    var texture_lower_out2 = try Texture.init(&gpu, "lower_out2", layout_group_0_binding[1].?.texture.?.resource, layout_group_0_binding[1].?.texture.?.datatype, roi_out_lower);
+    var texture_lower_out2 = try Texture.init(&gpu, "lower_out2", layout_group_0_binding[1].?.texture.?.channels, layout_group_0_binding[1].?.texture.?.datatype, roi_out_lower);
     defer texture_lower_out2.deinit();
 
     var bind_group_0_binds_lower: [pie.gpu.MAX_BINDINGS]?BindGroupEntry = @splat(null);
@@ -473,7 +473,7 @@ test "load raw, demosaic, save" {
     gpu.run(encoder.finish()) catch unreachable;
 
     // DOWNLOAD
-    var destination = try allocator.alloc(f16, roi_out.w * roi_out.h * destination_format.channels());
+    var destination = try allocator.alloc(f16, roi_out.w * roi_out.h * destination_format.count());
     defer allocator.free(destination);
 
     download.map();

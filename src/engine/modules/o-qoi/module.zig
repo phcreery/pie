@@ -16,7 +16,8 @@ pub const def: api.ModuleDef = .{
             .{
                 .name = "input",
                 .access = .sink,
-                .resource = .rgba, .datatype = .f16,
+                .resource = .{ .texture = .rgba },
+                .datatype = .f16,
                 .color_profile = .any,
             },
         },
@@ -32,6 +33,7 @@ pub fn initParams(pipe: api.PipelineHandle, mod: api.ModuleHandle) !void {
 
 pub fn writeSink(allocator: std.mem.Allocator, io: std.Io, pipe: api.PipelineHandle, mod: api.ModuleHandle, mapped: *anyopaque) !void {
     const socket = try api.getModSocket(pipe, mod, "input");
+    const channels = try socket.resource.toGPUChannels();
     const roi = socket.roi.?;
     const filename = try api.getParam(pipe, mod, "filename", []const u8);
 
@@ -39,7 +41,7 @@ pub fn writeSink(allocator: std.mem.Allocator, io: std.Io, pipe: api.PipelineHan
     // rather than through the float32 pixel format, whose rgba32 conversion
     // truncates instead of clamping and so traps on samples above white.
     const samples: [*]const f16 = @ptrCast(@alignCast(mapped));
-    const rgba = try allocator.alloc(u8, roi.w * roi.h * socket.resource.channels());
+    const rgba = try allocator.alloc(u8, roi.w * roi.h * channels.count());
     defer allocator.free(rgba);
     for (samples[0..rgba.len], rgba) |sample, *byte| {
         byte.* = @intFromFloat(std.math.clamp(@as(f32, sample), 0.0, 1.0) * 255.0 + 0.5);

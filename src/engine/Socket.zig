@@ -3,8 +3,8 @@ const api = @import("modules/api.zig");
 const gpu = @import("gpu");
 const ROI = gpu.ROI;
 const ColorProfile = @import("ColorProfile.zig");
-const Resource = gpu.Resource;
-const DataType = gpu.DataType;
+const Resource = @import("module_types.zig").Resource;
+const DataType = @import("module_types.zig").DataType;
 const pipeline = @import("pipeline.zig");
 const util = @import("util.zig");
 
@@ -113,7 +113,7 @@ pub fn toDesc(self: Self) api.SocketDesc {
 pub fn areCompatible(output: *const Self, input: *const Self) bool {
     if (output.type.direction() != .output) return false;
     if (input.type.direction() != .input) return false;
-    if (output.resource != .any and input.resource != .any and output.resource != input.resource) return false;
+    if (output.resource != .any and input.resource != .any and !Resource.eql(output.resource, input.resource)) return false;
     if (output.datatype != .any and input.datatype != .any and output.datatype != input.datatype) return false;
     // The output extent must satisfy the input extent. For buffers, w is the
     // element count and h is the element stride.
@@ -146,7 +146,7 @@ fn compatibleColorProfiles(a: ?ColorProfile, b: ?ColorProfile) bool {
 /// used for copying socket descriptors between modules and nodes
 pub fn areSimilar(sock_a: *const Self, sock_b: *const Self) bool {
     if (sock_a.type != sock_b.type) return false;
-    if (sock_a.resource != .any and sock_b.resource != .any and sock_a.resource != sock_b.resource) return false;
+    if (sock_a.resource != .any and sock_b.resource != .any and !Resource.eql(sock_a.resource, sock_b.resource)) return false;
     if (sock_a.datatype != .any and sock_b.datatype != .any and sock_a.datatype != sock_b.datatype) return false;
     if (sock_a.resource == .buffer or sock_b.resource == .buffer) return true;
     // The color profile is part of the socket identity. "any" on either side,
@@ -170,7 +170,7 @@ test "buffer and texture sockets are not compatible" {
     const tex = Self{
         .name = "tex",
         .type = .write,
-        .resource = .rgba,
+        .resource = .{ .texture = .rgba },
         .datatype = .f16,
         .roi = .{ .w = 1, .h = 1 },
     };

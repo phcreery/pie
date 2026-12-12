@@ -12,8 +12,8 @@ pub const def: api.ModuleDef = .{
         .params = &.{},
         .params_ui = &.{},
         .sockets = &.{
-            .{ .name = "input", .access = .read, .resource = .rgba, .datatype = .f16 },
-            .{ .name = "output", .access = .write, .resource = .rgba, .datatype = .f16 },
+            .{ .name = "input", .access = .read, .resource = .{ .texture = .rgba }, .datatype = .f16 },
+            .{ .name = "output", .access = .write, .resource = .{ .texture = .rgba }, .datatype = .f16 },
         },
     },
     .createNodes = createNodes,

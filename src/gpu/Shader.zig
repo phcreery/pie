@@ -79,7 +79,7 @@ pub fn compile(allocator: std.mem.Allocator, gpu: *GPU, shader_source: ShaderSou
             // can return unaligned buffers), so copy into aligned memory that
             // lives for the duration of this call.
             const words = try allocator.alloc(u32, code.len / @sizeOf(u32));
-            defer std.heap.page_allocator.free(words);
+            defer allocator.free(words);
             @memcpy(std.mem.sliceAsBytes(words), code);
             break :blk try gpu.device.createShaderModule(.{
                 .spirv = .{ .code = words, .method = .@"chained-source" },

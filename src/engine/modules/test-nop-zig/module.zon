@@ -7,12 +7,14 @@
         .{
             .name = "input",
             .access = .read,
-            .resource = .rgba, .datatype = .f16,
+            .resource = .{ .texture = .rgba },
+            .datatype = .f16,
         },
         .{
             .name = "output",
             .access = .write,
-            .resource = .rgba, .datatype = .f16,
+            .resource = .{ .texture = .rgba },
+            .datatype = .f16,
         },
     },
 }

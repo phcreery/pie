@@ -12,7 +12,8 @@ pub const def: api.ModuleDef = .{
             .{
                 .name = "input",
                 .access = .sink,
-                .resource = .rgba, .datatype = .f16,
+                .resource = .{ .texture = .rgba },
+                .datatype = .f16,
                 .color_profile = .any,
             },
         },
@@ -28,15 +29,11 @@ pub fn writeSink(
     mod: api.ModuleHandle,
     mapped: *anyopaque,
 ) !void {
-    const socket = try api.getModSocket(pipe, mod, "input");
-    _ = socket;
     _ = allocator;
     _ = io;
+    _ = pipe;
+    _ = mod;
     _ = mapped;
-
-    // const download_buffer_ptr: [*]f16 = @ptrCast(@alignCast(mapped));
-    // const download_buffer_slice = download_buffer_ptr[0..(socket.roi.?.w * socket.roi.?.h * socket.resource.channels())];
-
 }
 
 pub fn createNodes(pipe: api.PipelineHandle, mod: api.ModuleHandle) !void {

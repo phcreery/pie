@@ -3,13 +3,14 @@ pub const std = @import("std");
 pub const gpu = @import("gpu");
 pub const GPU = gpu.GPU;
 pub const ROI = gpu.ROI;
-pub const Resource = gpu.Resource;
-pub const DataType = gpu.DataType;
+pub const Channels = gpu.Channels;
 pub const std140 = gpu.std140;
 
 pub const CFA = @import("CFA.zig");
 pub const ColorProfile = @import("ColorProfile.zig");
 pub const ModuleApi = @import("module_types.zig");
+pub const Resource = ModuleApi.Resource;
+pub const DataType = ModuleApi.DataType;
 pub const ui = @import("ui.zig");
 pub const ImgParams = @import("ImgParams.zig");
 

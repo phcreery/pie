@@ -5,7 +5,7 @@ const wgpu = @import("wgpu_zig");
 const zuballoc = @import("zuballoc");
 const gpu_types = @import("types.zig");
 const ROI = gpu_types.ROI;
-const Resource = gpu_types.Resource;
+const Channels = gpu_types.Channels;
 const DataType = gpu_types.DataType;
 const GPU = @import("GPU.zig");
 const Texture = @import("Texture.zig");
@@ -146,17 +146,17 @@ pub fn upload(
     self: *Self,
     comptime T: type,
     data: []const T,
-    comptime resource: Resource,
+    comptime channels: Channels,
     comptime datatype: DataType,
     roi: ROI,
 ) void {
     // print the first 4 values
     slog.debug("First 4 values to upload: {any}, {any}, {any}, {any}", .{ data[0], data[1], data[2], data[3] });
 
-    const size_bytes = roi.w * roi.h * resource.channels() * datatype.elementSize();
+    const size_bytes = roi.w * roi.h * channels.count() * datatype.elementSize();
     const upload_mapped_ptr: *anyopaque = self.mapSize(size_bytes);
     const upload_buffer_ptr: [*]T = @ptrCast(@alignCast(upload_mapped_ptr));
-    const upload_buffer_slice = upload_buffer_ptr[0..(roi.w * roi.h * resource.channels())];
+    const upload_buffer_slice = upload_buffer_ptr[0..(roi.w * roi.h * channels.count())];
     defer self.unmap();
 
     @memcpy(upload_buffer_slice, data);
@@ -183,7 +183,7 @@ pub fn mapUploadTexture(
     comptime T: type,
     data: []const T,
     texture: Texture,
-    comptime resource: Resource,
+    comptime channels: Channels,
     comptime datatype: DataType,
     roi: ROI,
 ) void {
@@ -193,7 +193,7 @@ pub fn mapUploadTexture(
     }
     slog.debug("Writing data to GPU Texture", .{});
 
-    const bytes_per_row = roi.w * resource.channels() * datatype.elementSize();
+    const bytes_per_row = roi.w * channels.count() * datatype.elementSize();
     self.gpu.queue.writeTexture(
         T,
         .{
@@ -203,7 +203,7 @@ pub fn mapUploadTexture(
         },
         data,
         .{
-            .offset = @as(u64, roi.y) * bytes_per_row + roi.x * resource.channels() * datatype.elementSize(),
+            .offset = @as(u64, roi.y) * bytes_per_row + roi.x * channels.count() * datatype.elementSize(),
             .bytes_per_row = bytes_per_row,
             .rows_per_image = roi.h,
         },

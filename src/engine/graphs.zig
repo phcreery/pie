@@ -182,7 +182,10 @@ fn insertDownscale(pipe: *pipeline.Pipeline, sink: pipeline.ModuleHandle, max_ed
 fn producerSocketIsWorkingRgb(pipe: *pipeline.Pipeline, link: Link) !bool {
     const mod = try pipe.module_pool.getPtr(link.module);
     const sock = try mod.getSocketPtr(link.socket);
-    return sock.resource == .rgba and sock.datatype == .f16;
+    return switch (sock.resource) {
+        .texture => |channels| channels == .rgba and sock.datatype == .f16,
+        .buffer, .any => false,
+    };
 }
 
 /// Name of `consumer`'s input socket that is connected to `producer`.

@@ -1349,8 +1349,8 @@ pub const Pipeline = struct {
                     // Node sockets were synced from their module sockets by
                     // runNodesSyncSockets in this same pass; diff against them.
                     const expected_roi = node_output_sock.roi orelse continue;
-                    const resource: gpu.Resource = node_output_sock.resource;
-                    const datatype: gpu.DataType = node_output_sock.datatype;
+                    const resource = node_output_sock.resource;
+                    const datatype = node_output_sock.datatype;
 
                     const conn = self.getNodeSocketConnector(node_output_sock.*) orelse {
                         slog.err("node '{s}' socket '{s}' has no output connector", .{ node.name, node_output_sock.name });
@@ -1363,16 +1363,28 @@ pub const Pipeline = struct {
                                 // socket says texture but a buffer is bound
                                 if (resource != .buffer) break :blk true;
                                 if (options.reconcile) {
-                                    if (buffer.buffer_size != gpu.Buffer.sizeFor(datatype, expected_roi)) break :blk true;
+                                    const gpu_datatype = datatype.toGPU() catch {
+                                        slog.err("node '{s}' socket '{s}' has an unresolved datatype", .{ node.name, node_output_sock.name });
+                                        return error.InvalidGraph;
+                                    };
+                                    if (buffer.buffer_size != gpu.Buffer.sizeFor(gpu_datatype, expected_roi)) break :blk true;
                                 }
                             },
                             .texture => |tex| {
                                 // socket says buffer but a texture is bound
                                 if (resource == .buffer) break :blk true;
                                 if (options.reconcile) {
+                                    const gpu_channels = resource.toGPUChannels() catch {
+                                        slog.err("node '{s}' socket '{s}' has an unresolved resource", .{ node.name, node_output_sock.name });
+                                        return error.InvalidGraph;
+                                    };
+                                    const gpu_datatype = datatype.toGPU() catch {
+                                        slog.err("node '{s}' socket '{s}' has an unresolved datatype", .{ node.name, node_output_sock.name });
+                                        return error.InvalidGraph;
+                                    };
                                     if (!std.meta.eql(tex.roi, expected_roi)) break :blk true;
-                                    if (tex.resource != resource) break :blk true;
-                                    if (tex.datatype != datatype) break :blk true;
+                                    if (tex.channels != gpu_channels) break :blk true;
+                                    if (tex.datatype != gpu_datatype) break :blk true;
                                 }
                             },
                         }
@@ -1392,14 +1404,26 @@ pub const Pipeline = struct {
                     conn.deinit();
 
                     if (resource == .buffer) {
-                        const size_bytes = gpu.Buffer.sizeFor(datatype, expected_roi);
+                        const gpu_datatype = datatype.toGPU() catch {
+                            slog.err("node '{s}' socket '{s}' has an unresolved datatype", .{ node.name, node_output_sock.name });
+                            return error.InvalidGraph;
+                        };
+                        const size_bytes = gpu.Buffer.sizeFor(gpu_datatype, expected_roi);
                         const buffer = gpu.Buffer.init(gpu_inst, size_bytes, .storage) catch |err| {
                             slog.err("node '{s} > {s}' buffer creation failed: {s}", .{ node.name, node_output_sock.name, @errorName(err) });
                             return error.GpuFailure;
                         };
                         conn.*.data = .{ .buffer = buffer };
                     } else {
-                        const texture = gpu.Texture.init(gpu_inst, str, resource, datatype, expected_roi) catch |err| {
+                        const gpu_channels = resource.toGPUChannels() catch {
+                            slog.err("node '{s}' socket '{s}' has an unresolved resource", .{ node.name, node_output_sock.name });
+                            return error.InvalidGraph;
+                        };
+                        const gpu_datatype = datatype.toGPU() catch {
+                            slog.err("node '{s}' socket '{s}' has an unresolved datatype", .{ node.name, node_output_sock.name });
+                            return error.InvalidGraph;
+                        };
+                        const texture = gpu.Texture.init(gpu_inst, str, gpu_channels, gpu_datatype, expected_roi) catch |err| {
                             slog.err("node '{s} > {s}' texture creation failed: {s}", .{ node.name, node_output_sock.name, @errorName(err) });
                             return error.GpuFailure;
                         };
@@ -1542,11 +1566,19 @@ pub const Pipeline = struct {
                                 return error.InvalidGraph;
                             },
                         };
+                        const gpu_channels = sock.resource.toGPUChannels() catch {
+                            slog.err("node '{s}' socket '{s}' has an unresolved resource", .{ node.name, sock.name });
+                            return error.InvalidGraph;
+                        };
+                        const gpu_datatype = sock.datatype.toGPU() catch {
+                            slog.err("node '{s}' socket '{s}' has an unresolved datatype", .{ node.name, sock.name });
+                            return error.InvalidGraph;
+                        };
                         layout_group_1_binding[binding_number] = .{
                             .texture = .{
                                 .access = access,
-                                .resource = sock.resource,
-                                .datatype = sock.datatype,
+                                .channels = gpu_channels,
+                                .datatype = gpu_datatype,
                             },
                         };
                         bind_group_1_binds[binding_number] = .{ .texture = texture };
@@ -1593,6 +1625,25 @@ pub const Pipeline = struct {
         }
     }
 
+    /// Bytes to reserve in the upload/download staging buffer for `sock`.
+    /// Buffers are dense; textures are row-padded for texture copies.
+    fn stagingSizeBytes(sock: *const Socket) RunError!usize {
+        const roi = sock.roi orelse return error.InvalidGraph;
+        if (sock.resource == .buffer) {
+            const gpu_datatype = sock.datatype.toGPU() catch {
+                slog.err("socket '{s}' has an unresolved datatype", .{sock.name});
+                return error.InvalidGraph;
+            };
+            return @intCast(gpu.Buffer.sizeFor(gpu_datatype, roi));
+        }
+        const channels = sock.resource.toGPUChannels() catch {
+            slog.err("socket '{s}' has an unresolved resource", .{sock.name});
+            return error.InvalidGraph;
+        };
+        const bytes_per_row = roi.w * channels.count() * sock.datatype.elementSize();
+        return gpu.alignBytesPerRow(bytes_per_row) * roi.h;
+    }
+
     fn runNodesAllocateStagingBuffers(self: *Pipeline) RunError!void {
         const arena = self.run_arena.allocator();
 
@@ -1615,12 +1666,7 @@ pub const Pipeline = struct {
                 for (&first_node_ptr.sockets) |*this_sock| {
                     if (this_sock.*) |*sock| {
                         if (sock.type == .source) {
-                            // typically...
-                            // but I think the stride is aligned to COPY_BYTES_PER_ROW_ALIGNMENT
-                            // need to review if this is needed. it initially seemed to work without it
-                            const bytes_per_row = sock.roi.?.w * sock.resource.channels() * sock.datatype.elementSize();
-                            const aligned_bytes_per_row = gpu.alignBytesPerRow(bytes_per_row);
-                            const size_bytes = aligned_bytes_per_row * sock.roi.?.h;
+                            const size_bytes = try stagingSizeBytes(sock);
 
                             slog.debug("Allocating {d} bytes upload buffer for source socket '{s} > {s}'", .{ size_bytes, first_node_ptr.name, sock.name });
                             slog.debug("Source socket ROI {any}", .{.{ .w = sock.roi.?.w, .h = sock.roi.?.h }});
@@ -1658,13 +1704,7 @@ pub const Pipeline = struct {
                 for (&last_node_ptr.sockets) |*this_sock| {
                     if (this_sock.*) |*sock| {
                         if (sock.type == .sink) {
-
-                            // typically...
-                            // but I think the stride is aligned to COPY_BYTES_PER_ROW_ALIGNMENT
-                            // need to review if this is needed. it initially seemed to work without it
-                            const bytes_per_row = sock.roi.?.w * sock.resource.channels() * sock.datatype.elementSize();
-                            const aligned_bytes_per_row = gpu.alignBytesPerRow(bytes_per_row);
-                            const size_bytes = aligned_bytes_per_row * sock.roi.?.h;
+                            const size_bytes = try stagingSizeBytes(sock);
                             slog.debug("Allocating {d} bytes download buffer for sink socket '{s} > {s}'", .{ size_bytes, last_node_ptr.name, sock.name });
                             slog.debug("Sink socket ROI {any}", .{.{ .w = sock.roi.?.w, .h = sock.roi.?.h }});
                             const mapped_slice = try download_allocator.alignedAlloc(u8, gpu.COPY_BUFFER_ALIGNMENT, size_bytes);
@@ -1932,7 +1972,8 @@ pub const Pipeline = struct {
                         .buffer => |buffer| buffer,
                         .texture => return error.InvalidGraph,
                     };
-                    const size_bytes: usize = @intCast(gpu.Buffer.sizeFor(sock.datatype, roi));
+                    const gpu_datatype = sock.datatype.toGPU() catch return error.InvalidGraph;
+                    const size_bytes: usize = @intCast(gpu.Buffer.sizeFor(gpu_datatype, roi));
                     encoder.enqueueBufToBuf(upload_buffer, staging_offset, &buffer, 0, size_bytes) catch |err| {
                         slog.err("source node '{s}' buffer upload enqueue failed: {s}", .{ node.name, @errorName(err) });
                         return error.GpuFailure;
@@ -1966,7 +2007,8 @@ pub const Pipeline = struct {
                         .buffer => |buffer| buffer,
                         .texture => return error.InvalidGraph,
                     };
-                    const size_bytes: usize = @intCast(gpu.Buffer.sizeFor(sock.datatype, roi));
+                    const gpu_datatype = sock.datatype.toGPU() catch return error.InvalidGraph;
+                    const size_bytes: usize = @intCast(gpu.Buffer.sizeFor(gpu_datatype, roi));
                     encoder.enqueueBufToBuf(&buffer, 0, download_buffer, staging_offset, size_bytes) catch |err| {
                         slog.err("sink node '{s}' buffer download enqueue failed: {s}", .{ node.name, @errorName(err) });
                         return error.GpuFailure;
@@ -2019,7 +2061,8 @@ pub const Pipeline = struct {
                     var mapped_trimmed: ?[]u8 = null;
                     defer if (mapped_trimmed) |trimmed| self.allocator.free(trimmed);
                     const sink_ptr: *anyopaque = if (sock.resource == .buffer) mapped_ptr else trimmed: {
-                        const bytes_per_texel = sock.resource.channels() * sock.datatype.elementSize();
+                        const channels = sock.resource.toGPUChannels() catch return error.InvalidGraph;
+                        const bytes_per_texel = channels.count() * sock.datatype.elementSize();
                         const bytes_per_row = sock.roi.?.w * bytes_per_texel;
                         const aligned_bytes_per_row = gpu.alignBytesPerRow(bytes_per_row);
                         const trimmed = try self.allocator.alloc(u8, bytes_per_row * sock.roi.?.h);

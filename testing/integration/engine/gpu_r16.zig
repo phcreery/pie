@@ -10,19 +10,19 @@ const ComputePipeline = pie.gpu.ComputePipeline;
 const Texture = pie.gpu.Texture;
 const Bindings = pie.gpu.Bindings;
 const Fmt = struct {
-    resource: pie.gpu.Resource,
+    channels: pie.gpu.Channels,
     datatype: pie.gpu.DataType,
 
     fn bpp(self: Fmt) u32 {
-        return self.resource.channels() * self.datatype.elementSize();
+        return self.channels.count() * self.datatype.elementSize();
     }
 
-    fn channels(self: Fmt) u32 {
-        return self.resource.channels();
+    fn count(self: Fmt) u32 {
+        return self.channels.count();
     }
 };
 
-const r16u: Fmt = .{ .resource = .r, .datatype = .u16 };
+const r16u: Fmt = .{ .channels = .r, .datatype = .u16 };
 const BindGroupLayoutEntry = pie.gpu.BindGroupLayoutEntry;
 const BindGroupEntry = pie.gpu.BindGroupEntry;
 
@@ -64,15 +64,15 @@ test "r16uint -> r16float -> double -> download" {
     // normative list, but naga (bundled in wgpu-native v29) parses and
     // validates it. If this test fails at pipeline creation that's why.
 
-    var shader = Shader.compile(&gpu, .{ .wgsl = shader_code }) catch |e| {
+    var shader = Shader.compile(allocator, &gpu, .{ .wgsl = shader_code }) catch |e| {
         std.log.err("r16float storage shader compile failed: {any}", .{e});
         return e;
     };
     defer shader.deinit();
 
     var layout_group_0_binding: [pie.gpu.MAX_BINDINGS]?BindGroupLayoutEntry = @splat(null);
-    layout_group_0_binding[0] = .{ .texture = .{ .access = .read, .resource = .r, .datatype = .u16 } };
-    layout_group_0_binding[1] = .{ .texture = .{ .access = .write, .resource = .r, .datatype = .f16 } };
+    layout_group_0_binding[0] = .{ .texture = .{ .access = .read, .channels = .r, .datatype = .u16 } };
+    layout_group_0_binding[1] = .{ .texture = .{ .access = .write, .channels = .r, .datatype = .f16 } };
 
     var layout_group: [pie.gpu.MAX_BIND_GROUPS]?[pie.gpu.MAX_BINDINGS]?BindGroupLayoutEntry = @splat(null);
     layout_group[0] = layout_group_0_binding;

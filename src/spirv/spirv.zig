@@ -111,29 +111,30 @@ pub fn toSpirvUsage(socket: pie_spirv.SocketDesc) std.lang.Type.Spirv.Image.Usag
     };
 }
 
-pub fn toSpirvImageFormat(resource: gpu.Resource, datatype: gpu.DataType) std.lang.Type.Spirv.Image.Format {
-    if (resource == .buffer) return .unknown;
+pub fn toSpirvImageFormat(resource: pie_spirv.Resource, datatype: pie_spirv.DataType) std.lang.Type.Spirv.Image.Format {
     return switch (resource) {
-        .rgba => switch (datatype) {
-            .f16 => .rgba16f,
-            .u16 => .rgba16u,
-            .f32 => .rgba32f,
-            .u32 => .rgba32u,
-            .i32 => .rgba32i,
-            .u8, .any => .unknown,
-        },
-        .r, .rggb => switch (datatype) {
-            .f32 => .r32f,
-            .u32 => .r32u,
-            .i32 => .r32i,
-            else => .unknown,
+        .texture => |channels| switch (channels) {
+            .rgba => switch (datatype) {
+                .f16 => .rgba16f,
+                .u16 => .rgba16u,
+                .f32 => .rgba32f,
+                .u32 => .rgba32u,
+                .i32 => .rgba32i,
+                .u8, .any => .unknown,
+            },
+            .r, .rggb => switch (datatype) {
+                .f32 => .r32f,
+                .u32 => .r32u,
+                .i32 => .r32i,
+                else => .unknown,
+            },
         },
         .buffer, .any => .unknown,
     };
 }
 
 /// The Zig type of one scalar element.
-pub fn toBaseType(datatype: gpu.DataType) type {
+pub fn toBaseType(datatype: pie_spirv.DataType) type {
     return switch (datatype) {
         .u8 => u8,
         .u16 => u16,
@@ -148,11 +149,10 @@ pub fn toBaseType(datatype: gpu.DataType) type {
 pub fn Image(comptime desc: NodeDesc, comptime name: []const u8) type {
     const socket = desc.sockets[getSocketIdx(desc, name)];
     comptime {
-        if (socket.resource == .buffer) {
-            @compileError("socket '" ++ name ++ "' is a buffer; use spirv.Buffer()");
-        }
-        if (socket.resource == .any) {
-            @compileError("socket '" ++ name ++ "' has an unresolved `.any` resource");
+        switch (socket.resource) {
+            .texture => {},
+            .buffer => @compileError("socket '" ++ name ++ "' is a buffer; use spirv.Buffer()"),
+            .any => @compileError("socket '" ++ name ++ "' has an unresolved `.any` resource"),
         }
     }
     return *addrspace(.constant) const @SpirvType(.{ .image = .{

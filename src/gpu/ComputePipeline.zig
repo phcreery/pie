@@ -5,7 +5,7 @@ const GPU = @import("GPU.zig");
 const Shader = @import("Shader.zig");
 const Texture = @import("Texture.zig");
 const gpu_types = @import("types.zig");
-const Resource = gpu_types.Resource;
+const Channels = gpu_types.Channels;
 const DataType = gpu_types.DataType;
 
 const slog = std.log.scoped(.gpu);
@@ -27,7 +27,7 @@ pub const BindGroupLayoutEntry = struct {
     };
 
     pub const BindGroupLayoutTextureEntry = struct {
-        resource: Resource,
+        channels: Channels,
         datatype: DataType,
         access: BindGroupLayoutEntryAccess,
     };
@@ -94,7 +94,7 @@ pub fn init(
                             .visibility = .{ .compute = true },
                             .texture = .{
                                 .view_dimension = .@"2d",
-                                .sample_type = try Texture.toWGPUSampleType(bgle_texture.resource, bgle_texture.datatype),
+                                .sample_type = try Texture.toWGPUSampleType(bgle_texture.channels, bgle_texture.datatype),
                             },
                         };
                     },
@@ -105,7 +105,7 @@ pub fn init(
                             .storage_texture = .{
                                 // .access = .write_only,
                                 .access = .read_write,
-                                .format = try Texture.toWGPUFormat(bgle_texture.resource, bgle_texture.datatype),
+                                .format = try Texture.toWGPUFormat(bgle_texture.channels, bgle_texture.datatype),
                                 .view_dimension = .@"2d",
                             },
                         };

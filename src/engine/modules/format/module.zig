@@ -10,11 +10,17 @@ const api = @import("../api.zig");
 const slog = std.log.scoped(.format);
 
 fn isRggbU16(sock: *const api.Socket) bool {
-    return sock.resource == .rggb and sock.datatype == .u16;
+    return switch (sock.resource) {
+        .texture => |channels| channels == .rggb and sock.datatype == .u16,
+        .buffer, .any => false,
+    };
 }
 
 fn isRgbaU16(sock: *const api.Socket) bool {
-    return sock.resource == .rgba and sock.datatype == .u16;
+    return switch (sock.resource) {
+        .texture => |channels| channels == .rgba and sock.datatype == .u16,
+        .buffer, .any => false,
+    };
 }
 
 pub const def: api.ModuleDef = .{
@@ -49,14 +55,14 @@ pub fn modifyOut(pipe: api.PipelineHandle, mod: api.ModuleHandle) !void {
     const output = try api.getModSocket(pipe, mod, "output");
 
     if (isRggbU16(input)) {
-        output.resource = .rggb;
+        output.resource = .{ .texture = .rggb };
         output.datatype = .f32;
     } else if (isRgbaU16(input)) {
-        output.resource = .rgba;
+        output.resource = .{ .texture = .rgba };
         output.datatype = .f16;
     } else {
         slog.err("no conversion for input format '{s}/{s}'", .{
-            @tagName(input.resource),
+            input.resource.name(),
             @tagName(input.datatype),
         });
         return error.UnsupportedInputFormat;
@@ -76,8 +82,8 @@ pub fn createNodes(pipe: api.PipelineHandle, mod: api.ModuleHandle) !void {
             .shader = .{ .wgsl = .{ .string = @embedFile("./u16_to_f32_rggb.wgsl") } },
             .name = "format",
             .sockets = &.{
-                .{ .name = "input", .access = .read, .resource = .rggb, .datatype = .u16 },
-                .{ .name = "output", .access = .write, .resource = .rggb, .datatype = .f32 },
+                .{ .name = "input", .access = .read, .resource = .{ .texture = .rggb }, .datatype = .u16 },
+                .{ .name = "output", .access = .write, .resource = .{ .texture = .rggb }, .datatype = .f32 },
             },
         })
     else if (isRgbaU16(mod_input_sock))
@@ -86,13 +92,13 @@ pub fn createNodes(pipe: api.PipelineHandle, mod: api.ModuleHandle) !void {
             .shader = .{ .wgsl = .{ .string = @embedFile("./u16_to_f16_rgba.wgsl") } },
             .name = "format",
             .sockets = &.{
-                .{ .name = "input", .access = .read, .resource = .rgba, .datatype = .u16 },
-                .{ .name = "output", .access = .write, .resource = .rgba, .datatype = .f16 },
+                .{ .name = "input", .access = .read, .resource = .{ .texture = .rgba }, .datatype = .u16 },
+                .{ .name = "output", .access = .write, .resource = .{ .texture = .rgba }, .datatype = .f16 },
             },
         })
     else {
         slog.err("no conversion for input format '{s}/{s}'", .{
-            @tagName(mod_input_sock.resource),
+            mod_input_sock.resource.name(),
             @tagName(mod_input_sock.datatype),
         });
         return error.UnsupportedInputFormat;

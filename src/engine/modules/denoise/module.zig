@@ -10,13 +10,15 @@ pub const def: api.ModuleDef = .{
             .{
                 .name = "input",
                 .access = .read,
-                .resource = .rggb, .datatype = .f32,
+                .resource = .{ .texture = .rggb },
+                .datatype = .f32,
                 .color_profile = .any,
             },
             .{
                 .name = "output",
                 .access = .write,
-                .resource = .rggb, .datatype = .f32,
+                .resource = .{ .texture = .rggb },
+                .datatype = .f32,
                 .color_profile = .any,
             },
         },
@@ -34,12 +36,14 @@ pub fn createNodes(pipe: api.PipelineHandle, mod: api.ModuleHandle) !void {
             .{
                 .name = "input",
                 .access = .read,
-                .resource = .rggb, .datatype = .f32,
+                .resource = .{ .texture = .rggb },
+                .datatype = .f32,
             },
             .{
                 .name = "output",
                 .access = .write,
-                .resource = .rggb, .datatype = .f32,
+                .resource = .{ .texture = .rggb },
+                .datatype = .f32,
             },
         },
     });

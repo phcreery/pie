@@ -10,7 +10,7 @@ pub const def: api.ModuleDef = .{
             .{
                 .name = "output",
                 .access = .source,
-                .resource = .rgba,
+                .resource = .{ .texture = .rgba },
                 .datatype = .f16,
             },
         },
@@ -61,7 +61,7 @@ pub fn createNodes(pipe: api.PipelineHandle, mod: api.ModuleHandle) !void {
             .{
                 .name = "output",
                 .access = .source,
-                .resource = .rgba,
+                .resource = .{ .texture = .rgba },
                 .datatype = .f16,
             },
         },

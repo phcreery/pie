@@ -12,8 +12,8 @@ pub const def: api.ModuleDef = .{
         .params = &.{},
         .params_ui = &.{},
         .sockets = &.{
-            .{ .name = "input", .access = .read, .resource = .rgba, .datatype = .f16 },
-            .{ .name = "output", .access = .write, .resource = .rgba, .datatype = .f16 },
+            .{ .name = "input", .access = .read, .resource = .{ .texture = .rgba }, .datatype = .f16 },
+            .{ .name = "output", .access = .write, .resource = .{ .texture = .rgba }, .datatype = .f16 },
         },
     },
     .createNodes = createNodes,
@@ -31,7 +31,7 @@ pub fn createNodes(pipe: api.PipelineHandle, mod: api.ModuleHandle) !void {
         .shader = .{ .wgsl = .{ .string = @embedFile("./scatter.wgsl") } },
         .name = "scatter",
         .sockets = &.{
-            .{ .name = "input", .access = .read, .resource = .rgba, .datatype = .f16 },
+            .{ .name = "input", .access = .read, .resource = .{ .texture = .rgba }, .datatype = .f16 },
             .{ .name = "tmp", .access = .write, .resource = .buffer, .datatype = .f32 },
         },
     });
@@ -44,7 +44,7 @@ pub fn createNodes(pipe: api.PipelineHandle, mod: api.ModuleHandle) !void {
         .name = "gather",
         .sockets = &.{
             .{ .name = "tmp", .access = .read, .resource = .buffer, .datatype = .f32 },
-            .{ .name = "output", .access = .write, .resource = .rgba, .datatype = .f16 },
+            .{ .name = "output", .access = .write, .resource = .{ .texture = .rgba }, .datatype = .f16 },
         },
     });
     try api.setNodeSocketRoi(pipe, gather, "tmp", buffer_extent);

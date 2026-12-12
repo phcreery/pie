@@ -11,7 +11,8 @@ pub const def: api.ModuleDef = .{
             .{
                 .name = "input",
                 .access = .sink,
-                .resource = .rgba, .datatype = .f16,
+                .resource = .{ .texture = .rgba },
+                .datatype = .f16,
             },
         },
     },
@@ -35,8 +36,9 @@ pub fn writeSink(
     _ = allocator;
     _ = io;
     const sock = try api.getModSocket(pipe, mod, "input");
+    const channels = try sock.resource.toGPUChannels();
     const download_buffer_ptr: [*]f16 = @ptrCast(@alignCast(mapped));
-    const download_buffer_slice = download_buffer_ptr[0..(sock.roi.?.w * sock.roi.?.h * sock.resource.channels())];
+    const download_buffer_slice = download_buffer_ptr[0..(sock.roi.?.w * sock.roi.?.h * channels.count())];
     std.debug.print("Downloaded buffer: {any}\n", .{download_buffer_slice});
     try std.testing.expectEqualSlices(f16, &expected, download_buffer_slice);
 }

@@ -18,7 +18,7 @@ pub fn myLogFn(
     // .my_project, .nice_library and the default
     const scope_prefix = "(" ++ switch (scope) {
         .my_project, .nice_library, std.log.default_log_scope => @tagName(scope),
-        else => if (@intFromEnum(level) <= @intFromEnum(std.log.Level.err))
+        else => if (@backingInt(level) <= @backingInt(std.log.Level.err))
             @tagName(scope)
         else
             return,

@@ -4,6 +4,6 @@
     .shader = .{ .spirv = "gather.zig.spv.embed" },
     .sockets = .{
         .{ .name = "tmp", .access = .read, .resource = .buffer, .datatype = .f32 },
-        .{ .name = "output", .access = .write, .resource = .rgba, .datatype = .f16 },
+        .{ .name = "output", .access = .write, .resource = .{ .texture = .rgba }, .datatype = .f16 },
     },
 }

@@ -15,7 +15,8 @@
         .{
             .name = "input",
             .access = .read,
-            .resource = .rgba, .datatype = .f16,
+            .resource = .{ .texture = .rgba },
+            .datatype = .f16,
             .color_profile = .{
                 .white_point = .any,
                 .primaries = .camera,
@@ -26,7 +27,8 @@
         .{
             .name = "output",
             .access = .write,
-            .resource = .rgba, .datatype = .f16,
+            .resource = .{ .texture = .rgba },
+            .datatype = .f16,
             .color_profile = .{
                 .white_point = .d65,
                 .primaries = .rec2020,

@@ -15,7 +15,8 @@ pub const def: api.ModuleDef = .{
             .{
                 .name = "input",
                 .access = .sink,
-                .resource = .rgba, .datatype = .f16,
+                .resource = .{ .texture = .rgba },
+                .datatype = .f16,
                 .color_profile = .any,
             },
         },
@@ -30,11 +31,10 @@ pub fn initParams(pipe: api.PipelineHandle, mod: api.ModuleHandle) !void {
 }
 
 pub fn writeSink(allocator: std.mem.Allocator, io: std.Io, pipe: api.PipelineHandle, mod: api.ModuleHandle, mapped: *anyopaque) !void {
-    const socket = try api.getModSocket(pipe, mod, "input");
-
     const sock = try api.getModSocket(pipe, mod, "input");
+    const channels = try sock.resource.toGPUChannels();
     const download_buffer_ptr: [*]f16 = @ptrCast(@alignCast(mapped));
-    const download_buffer_slice = download_buffer_ptr[0..(sock.roi.?.w * sock.roi.?.h * sock.resource.channels())];
+    const download_buffer_slice = download_buffer_ptr[0..(sock.roi.?.w * sock.roi.?.h * channels.count())];
 
     // EXPORT PNG
     {
@@ -49,7 +49,7 @@ pub fn writeSink(allocator: std.mem.Allocator, io: std.Io, pipe: api.PipelineHan
         const byte_array2 = std.mem.sliceAsBytes(output_slice);
 
         slog.info("Giving to zigimg", .{});
-        var zig_image = try zigimg.Image.fromRawPixels(allocator, socket.roi.?.w, socket.roi.?.h, byte_array2[0..], .float32);
+        var zig_image = try zigimg.Image.fromRawPixels(allocator, sock.roi.?.w, sock.roi.?.h, byte_array2[0..], .float32);
         defer zig_image.deinit(allocator);
 
         slog.info("Converting to RGBA64", .{});
