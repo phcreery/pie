@@ -58,6 +58,19 @@
 - https://exiv2.org/
 - https://lensfun.github.io/
 
+### Display Transform
+
+- https://chrisbrejon.com/articles/what-makes-a-good-picture-formation/
+- https://blog.selfshadow.com/publications/s2025-shading-course/pdi/supplemental/gt7_tone_mapping.cpp
+  - https://blog.selfshadow.com/publications/s2025-shading-course/#course_content
+- AgX
+  - https://allenwp.com/blog/2025/05/29/allenwp-tonemapping-curve/
+  - https://iolite-engine.com/blog_posts/minimal_agx_implementation
+  - https://github.com/EaryChow/AgX_LUT_Gen/blob/main/AgXBaseRec2020.py
+  - https://github.com/sobotka/AgX-S2O3
+  - according to sobotka, " Curves are Meaningless … The original sigmoidal curve within this repository was originally authored by Jed Smith. It can be swapped out with anything that patterns a general sigmoidal response in theory."
+    - https://github.com/sobotka/AgX-S2O3?tab=readme-ov-file#curves-are-meaningless
+
 ### vkdt
 
 - https://github.com/techandy32/vkdt/tree/master/wiki
