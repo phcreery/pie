@@ -83,6 +83,14 @@ pub const ParamType = enum {
     enum_u32,
 };
 
+/// Initial/reset value for a parameter, tagged like `ParamType`.
+pub const ParamDefault = union(ParamType) {
+    i32: []const i32,
+    f32: []const f32,
+    str: []const u8,
+    enum_u32: []const u32,
+};
+
 /// A module parameter: its name, element count and element type. Part of the
 /// module API — `ModuleDesc.params` is an array of these.
 pub const ParamDesc = struct {
@@ -91,6 +99,8 @@ pub const ParamDesc = struct {
     typ: ParamType,
     /// Names of the `enum_u32` values, in value order.
     enum_names: []const []const u8 = &.{},
+    /// Value written at creation and restored by Reset. Omitted means zero.
+    default: ?ParamDefault = null,
 };
 
 pub const ShaderTypeEnum = enum {

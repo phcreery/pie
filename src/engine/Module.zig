@@ -42,8 +42,7 @@ img_param_size: ?usize = null,
 flags: Flags = .{},
 
 // module hooks, copied from the desc
-// https://github.com/hanatos/vkdt/blob/1921eabfa2c87b90042dee676d5d3e34d8cbd5e1/src/pipe/global.c#L106
-initParams: ?*const fn (pipe: *pipeline.Pipeline, mod: pipeline.ModuleHandle) anyerror!void = null,
+// https://github.com/hanatos/vkdt/blob/1921eabfa2c87b90042dee676d5d3e34d8cbd5e1e/src/pipe/global.c#L106
 init: ?*const fn (allocator: std.mem.Allocator, io: std.Io, pipe: *pipeline.Pipeline, mod: pipeline.ModuleHandle) anyerror!void = null,
 deinit_hook: ?*const fn (allocator: std.mem.Allocator, pipe: *pipeline.Pipeline, mod: pipeline.ModuleHandle) void = null,
 modifyOut: ?*const fn (pipe: *pipeline.Pipeline, mod: pipeline.ModuleHandle) anyerror!void = null,
@@ -73,7 +72,6 @@ pub fn initFromDef(allocator: std.mem.Allocator, id: []const u8, def: api.Module
 
         // copy the declared metadata and interface into fixed-length runtime arrays
         .data = null,
-        .initParams = def.initParams,
         .init = def.init,
         .deinit_hook = def.deinit,
         .modifyOut = def.modifyOut,
@@ -97,13 +95,6 @@ pub fn initFromDef(allocator: std.mem.Allocator, id: []const u8, def: api.Module
         self.params_ui[i] = ui;
     }
     return self;
-}
-
-/// Freeze every parameter's post-`initParams` value as its reset target.
-pub fn captureDefaults(mod: *Self, allocator: std.mem.Allocator) !void {
-    for (&mod.params) |*maybe_param| {
-        if (maybe_param.*) |*param| try param.captureDefault(allocator);
-    }
 }
 
 pub fn deinit(mod: *Self, allocator: std.mem.Allocator) void {

@@ -53,8 +53,7 @@ pub const MAX_PARAMS_PER_MODULE = 16;
 pub const ModuleDef = struct {
     desc: ModuleDesc,
 
-    // https://github.com/hanatos/vkdt/blob/1921eabfa2c87b90042dee676d5d3e34d8cbd5e1/src/pipe/global.c#L106
-    initParams: ?*const fn (pipe: PipelineHandle, mod: ModuleHandle) anyerror!void = null,
+    // https://github.com/hanatos/vkdt/blob/1921eabfa2c87b90042dee676d5d3e34d8cbd5e1e/src/pipe/global.c#L106
     init: ?*const fn (allocator: std.mem.Allocator, io: std.Io, pipe: PipelineHandle, mod: ModuleHandle) anyerror!void = null,
     deinit: ?*const fn (allocator: std.mem.Allocator, pipe: PipelineHandle, mod: ModuleHandle) void = null,
     modifyOut: ?*const fn (pipe: PipelineHandle, mod: ModuleHandle) anyerror!void = null,
@@ -75,14 +74,6 @@ pub fn compileShader(pipe: PipelineHandle, shader_source: gpu.ShaderSource) !gpu
 
 pub fn copyToStaging(mapped: *anyopaque, src: []const u8, width: u32, height: u32, bpp: u32) void {
     gpu.copyDenseToStaging(mapped, src, width, height, bpp);
-}
-
-// TODO: is this needed? it is mostly redundant to setParam
-pub fn initParam(pipe: PipelineHandle, mod_handle: ModuleHandle, param_name: []const u8, value: anytype) !void {
-    const mod = try pipe.module_pool.getPtr(mod_handle);
-    const param = try mod.getParamPtr(param_name);
-    try param.set(value);
-    mod.flags.params_dirty = true;
 }
 
 pub fn getParam(pipe: PipelineHandle, mod_handle: ModuleHandle, param_name: []const u8, T: type) !T {

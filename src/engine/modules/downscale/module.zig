@@ -7,7 +7,7 @@ pub const def: api.ModuleDef = .{
         .name = "downscale",
         .type = .compute,
         .params = &.{
-            .{ .name = "max_edge", .len = 1, .typ = .i32 },
+            .{ .name = "max_edge", .len = 1, .typ = .i32, .default = .{ .i32 = &.{256} } },
         },
         .params_ui = &.{
             .{ .name = "max_edge", .control = .{ .slider = .{ .min = 16, .max = 4096, .step = 1, .suffix = " px" } } },
@@ -29,14 +29,9 @@ pub const def: api.ModuleDef = .{
             },
         },
     },
-    .initParams = initParams,
     .modifyOut = modifyOut,
     .createNodes = createNodes,
 };
-
-pub fn initParams(pipe: api.PipelineHandle, mod: api.ModuleHandle) !void {
-    try api.initParam(pipe, mod, "max_edge", @as(i32, 256));
-}
 
 pub fn modifyOut(pipe: api.PipelineHandle, mod: api.ModuleHandle) !void {
     const input = try api.getModSocket(pipe, mod, "input");

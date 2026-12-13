@@ -6,8 +6,8 @@ pub const def: api.ModuleDef = .{
         .name = "test-multiply",
         .type = .compute,
         .params = &.{
-            .{ .name = "multiplier", .len = 1, .typ = .f32 },
-            .{ .name = "adder", .len = 1, .typ = .f32 },
+            .{ .name = "multiplier", .len = 1, .typ = .f32, .default = .{ .f32 = &.{3.0} } },
+            .{ .name = "adder", .len = 1, .typ = .f32, .default = .{ .f32 = &.{3.0} } },
         },
         .params_ui = &.{
             .{ .name = "multiplier", .control = .{ .slider = .{ .min = -8, .max = 8, .step = 0.1 } } },
@@ -30,7 +30,6 @@ pub const def: api.ModuleDef = .{
     },
     .init = null,
     .deinit = null,
-    .initParams = initParams,
     .readSource = null,
     .writeSink = null,
     .createNodes = createNodes,
@@ -67,11 +66,6 @@ const shader_code: []const u8 =
     \\    textureStore(output, coords, pixel);
     \\}
 ;
-
-pub fn initParams(pipe: api.PipelineHandle, mod: api.ModuleHandle) !void {
-    try api.initParam(pipe, mod, "multiplier", @as(f32, 3.0));
-    try api.initParam(pipe, mod, "adder", @as(f32, 3.0));
-}
 
 pub fn createNodes(pipe: api.PipelineHandle, mod: api.ModuleHandle) !void {
     const mod_output_sock = try api.getModSocket(pipe, mod, "output");

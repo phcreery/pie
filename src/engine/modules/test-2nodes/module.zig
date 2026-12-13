@@ -6,7 +6,7 @@ pub const def: api.ModuleDef = .{
         .type = .compute,
         .params_ui = &.{},
         .params = &.{
-            .{ .name = "value", .len = 1, .typ = .i32 },
+            .{ .name = "value", .len = 1, .typ = .i32, .default = .{ .i32 = &.{1} } },
         },
         .sockets = &.{
             .{
@@ -25,16 +25,11 @@ pub const def: api.ModuleDef = .{
     },
     .init = null,
     .deinit = null,
-    .initParams = initParams,
     .readSource = null,
     .writeSink = null,
     .createNodes = createNodes,
     .modifyOut = null,
 };
-
-pub fn initParams(pipe: api.PipelineHandle, mod: api.ModuleHandle) !void {
-    try api.initParam(pipe, mod, "value", @as(i32, 1.0));
-}
 
 pub fn createNodes(pipe: api.PipelineHandle, mod: api.ModuleHandle) !void {
     const mod_output_sock = try api.getModSocket(pipe, mod, "output");

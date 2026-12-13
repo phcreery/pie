@@ -25,13 +25,8 @@ pub const def: api.ModuleDef = .{
             },
         },
     },
-    .initParams = initParams,
     .createNodes = createNodes,
 };
-
-pub fn initParams(pipe: api.PipelineHandle, mod: api.ModuleHandle) !void {
-    try api.initParam(pipe, mod, "value", @as(f32, 0.0));
-}
 
 pub fn createNodes(pipe: api.PipelineHandle, mod: api.ModuleHandle) !void {
     const mod_output_sock = try api.getModSocket(pipe, mod, "output");

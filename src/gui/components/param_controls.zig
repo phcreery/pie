@@ -294,11 +294,7 @@ fn paramContextMenu(s: *session.Session, handle: pie.pipeline.ModuleHandle, para
     if (!ig.igBeginPopupContextItem()) return;
     defer ig.igEndPopup();
 
-    const at_default = if (param.default_bytes) |default|
-        std.mem.eql(u8, default, param.bytes)
-    else
-        true;
-    if (ig.igMenuItemEx("Reset", "", false, !at_default)) {
+    if (ig.igMenuItemEx("Reset", "", false, !param.isDefault())) {
         s.resetParam(handle, param.desc.name);
     }
 }

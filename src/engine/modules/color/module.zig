@@ -11,7 +11,6 @@ const rec2020_from_xyz_d65 = math.color.matrices.rec2020_from_xyz_d65;
 
 pub const def: api.ModuleDef = .{
     .desc = @import("module.zon"),
-    .initParams = initParams,
     .modifyOut = modifyOut,
     .commitParams = commitParams,
     .createNodes = createNodes,
@@ -21,12 +20,6 @@ pub const def: api.ModuleDef = .{
 // const default_wb_tint: f32 = 0.0;
 /// `wb_coeff` sentinel: all-zero means "derive from the camera"
 const auto_wb_coeff: [3]f32 = .{ 0.0, 0.0, 0.0 };
-
-pub fn initParams(pipe: api.PipelineHandle, mod: api.ModuleHandle) !void {
-    // try api.initParam(pipe, mod, "wb_temp", default_wb_temp);
-    // try api.initParam(pipe, mod, "wb_tint", default_wb_tint);
-    try api.initParam(pipe, mod, "wb_coeff", auto_wb_coeff);
-}
 
 pub fn modifyOut(pipe: api.PipelineHandle, mod: api.ModuleHandle) !void {
     const input_socket = try api.getModSocket(pipe, mod, "input");

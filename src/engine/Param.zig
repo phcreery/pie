@@ -16,19 +16,17 @@ const Self = @This();
 desc: api.ParamDesc,
 bytes: []u8, // we will store the value as bytes, and interpret it based on the type
 
-/// Full byte copy of the value after the module's `initParams` hook ran.
-/// `null` until the pipeline captures it; reset writes these bytes back.
-default_bytes: ?[]u8 = null,
-
-/// Create a zero-valued param from a descriptor. The value is written later
-/// with `set` (module `initParams` hooks or serdes).
+/// Create a param from a descriptor, initializing it from the descriptor's
+/// `default`. Missing defaults are zero.
 pub fn fromDesc(allocator: std.mem.Allocator, desc: api.ParamDesc) !Self {
     const bytes = try allocator.alloc(u8, size_cpu(desc.len, desc.typ));
-    @memset(bytes, 0); // zero out the bytes to avoid uninitialized data issues
-    return .{
+    errdefer allocator.free(bytes);
+    var self = Self{
         .desc = desc,
         .bytes = bytes,
     };
+    try self.applyDescriptorDefault();
+    return self;
 }
 
 pub fn init(allocator: std.mem.Allocator, desc: api.ParamDesc, initial: anytype) !Self {
@@ -40,23 +38,56 @@ pub fn init(allocator: std.mem.Allocator, desc: api.ParamDesc, initial: anytype)
 
 pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
     allocator.free(self.bytes);
-    if (self.default_bytes) |bytes| allocator.free(bytes);
 }
 
-/// Freeze the current value as the reset target. Called once per module
-/// after `initParams`; loading a graph may overwrite the live value later.
-pub fn captureDefault(self: *Self, allocator: std.mem.Allocator) !void {
-    if (self.default_bytes) |bytes| allocator.free(bytes);
-    self.default_bytes = try allocator.dupe(u8, self.bytes);
+/// Zero the storage, then write the descriptor's default value into it.
+fn applyDescriptorDefault(self: *Self) !void {
+    @memset(self.bytes, 0);
+    const default = self.desc.default orelse return;
+
+    switch (default) {
+        .i32 => |values| try self.copyDefault(i32, .i32, values),
+        .f32 => |values| try self.copyDefault(f32, .f32, values),
+        .enum_u32 => |values| try self.copyDefault(u32, .enum_u32, values),
+        .str => |text| {
+            if (self.desc.typ != .str) return error.InvalidParamDefault;
+            if (text.len >= self.bytes.len) return error.InvalidParamDefault;
+            @memcpy(self.bytes[0..text.len], text);
+        },
+    }
 }
 
-/// Restore the captured default in place. Returns false when no default
-/// was captured (e.g. a param created outside a pipeline).
+fn copyDefault(self: *Self, comptime T: type, typ: api.ParamType, values: []const T) !void {
+    if (self.desc.typ != typ) return error.InvalidParamDefault;
+    if (values.len != self.desc.len) return error.InvalidParamDefault;
+    const bytes = std.mem.sliceAsBytes(values);
+    if (bytes.len != self.bytes.len) return error.InvalidParamDefault;
+    @memcpy(self.bytes, bytes);
+}
+
+/// Restore the value from the module descriptor. Missing defaults are zero.
 pub fn resetToDefault(self: *Self) bool {
-    const default = self.default_bytes orelse return false;
-    if (default.len != self.bytes.len) return false;
-    @memcpy(self.bytes, default);
+    self.applyDescriptorDefault() catch return false;
     return true;
+}
+
+/// Whether the live value matches the descriptor default.
+pub fn isDefault(self: Self) bool {
+    const default = self.desc.default orelse {
+        for (self.bytes) |byte| if (byte != 0) return false;
+        return true;
+    };
+    return switch (default) {
+        .i32 => |values| self.matchesDefault(i32, values),
+        .f32 => |values| self.matchesDefault(f32, values),
+        .enum_u32 => |values| self.matchesDefault(u32, values),
+        .str => |text| std.mem.eql(u8, self.get([]const u8), text),
+    };
+}
+
+fn matchesDefault(self: Self, comptime T: type, values: []const T) bool {
+    if (values.len != self.desc.len) return false;
+    return std.mem.eql(u8, self.bytes, std.mem.sliceAsBytes(values));
 }
 
 pub fn set(self: *Self, v: anytype) !void {
@@ -83,7 +114,9 @@ pub fn set(self: *Self, v: anytype) !void {
         });
         return error.InvalidLengthTypeForParamValue;
     }
-    // copy bytes to self.bytes
+    // zero the storage first so shorter writes (strings in particular) do
+    // not leave a stale default or previous value behind
+    @memset(self.bytes, 0);
     @memcpy(self.bytes[0..val_as_bytes.len], val_as_bytes);
 }
 

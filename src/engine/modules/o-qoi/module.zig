@@ -10,7 +10,7 @@ pub const def: api.ModuleDef = .{
         .type = .sink,
         .params_ui = &.{},
         .params = &.{
-            .{ .name = "filename", .len = 256, .typ = .str },
+            .{ .name = "filename", .len = 256, .typ = .str, .default = .{ .str = "output.qoi" } },
         },
         .sockets = &.{
             .{
@@ -22,14 +22,9 @@ pub const def: api.ModuleDef = .{
             },
         },
     },
-    .initParams = initParams,
     .writeSink = writeSink,
     .createNodes = createNodes,
 };
-
-pub fn initParams(pipe: api.PipelineHandle, mod: api.ModuleHandle) !void {
-    try api.initParam(pipe, mod, "filename", @as([]const u8, "output.qoi"));
-}
 
 pub fn writeSink(allocator: std.mem.Allocator, io: std.Io, pipe: api.PipelineHandle, mod: api.ModuleHandle, mapped: *anyopaque) !void {
     const socket = try api.getModSocket(pipe, mod, "input");

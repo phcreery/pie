@@ -13,7 +13,7 @@ pub const def: api.ModuleDef = .{
         .name = "i-raw",
         .type = .source,
         .params = &.{
-            .{ .name = "filename", .len = 256, .typ = .str },
+            .{ .name = "filename", .len = 256, .typ = .str, .default = .{ .str = "input.raw" } },
         },
         .params_ui = &.{
             .{ .name = "filename", .control = .{ .readonly = {} } },
@@ -29,7 +29,6 @@ pub const def: api.ModuleDef = .{
             },
         },
     },
-    .initParams = initParams,
     .init = init,
     .deinit = deinit,
     .modifyOut = modifyOut,
@@ -80,10 +79,6 @@ pub fn init(allocator: std.mem.Allocator, io: std.Io, pipe: api.PipelineHandle, 
 pub fn deinit(allocator: std.mem.Allocator, pipe: api.PipelineHandle, mod: api.ModuleHandle) void {
     const m = api.getModule(pipe, mod) catch return;
     unload(allocator, m);
-}
-
-pub fn initParams(pipe: api.PipelineHandle, mod: api.ModuleHandle) !void {
-    try api.initParam(pipe, mod, "filename", @as([]const u8, "input.raw"));
 }
 
 fn computeRec2020FromCam(xyz_d65_from_cam: Mat3) Mat3 {

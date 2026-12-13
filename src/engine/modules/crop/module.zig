@@ -30,15 +30,9 @@ pub const def: api.ModuleDef = .{
             },
         },
     },
-    .initParams = initParams,
     .modifyOut = modifyOut,
     .createNodes = createNodes,
 };
-
-pub fn initParams(pipe: api.PipelineHandle, mod: api.ModuleHandle) !void {
-    try api.initParam(pipe, mod, "rotation", @as(f32, 0.0));
-    try api.initParam(pipe, mod, "meta_rotation_deg", @as(f32, 0.0));
-}
 
 pub fn modifyOut(pipe: api.PipelineHandle, mod: api.ModuleHandle) !void {
     const m = try api.getModule(pipe, mod);

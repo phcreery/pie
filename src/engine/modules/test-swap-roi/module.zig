@@ -31,12 +31,7 @@ pub const def: api.ModuleDef = .{
     },
     .createNodes = createNodes,
     .modifyOut = modifyOut,
-    .initParams = initParams,
 };
-
-pub fn initParams(pipe: api.PipelineHandle, mod: api.ModuleHandle) !void {
-    try api.initParam(pipe, mod, "swap_roi", @as(i32, 0));
-}
 
 pub fn modifyOut(pipe: api.PipelineHandle, mod: api.ModuleHandle) !void {
     const input_sock = try api.getModSocket(pipe, mod, "input");

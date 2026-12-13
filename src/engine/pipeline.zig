@@ -39,9 +39,9 @@ pub const OperationError = error{
     InvalidNode,
     InvalidSocket,
     InvalidParam,
+    InvalidParamDefault,
     InvalidHandle,
     SocketsIncompatible,
-    InitModuleFailed,
     RecorderFailed,
 } || std.mem.Allocator.Error;
 
@@ -278,9 +278,6 @@ pub const Pipeline = struct {
         const fullname = try std.mem.concat(self.allocator, u8, &.{ module.name, ":", module.id });
 
         try self.module_name_map.put(fullname, module_handle);
-        try self.initParams(module_handle);
-        const stored = try self.module_pool.getPtr(module_handle);
-        try stored.captureDefaults(self.allocator);
         return module_handle;
     }
 
@@ -536,8 +533,8 @@ pub const Pipeline = struct {
         self.history.recordParamDelta(mod_handle, param_name) catch return OperationError.RecorderFailed;
     }
 
-    /// Restore a parameter to its module's post-`initParams` value. Uses the
-    /// same byte storage and history recording as a normal edit.
+    /// Restore a parameter to the value declared in its module descriptor.
+    /// Uses the same byte storage and history recording as a normal edit.
     pub fn resetModuleParam(self: *Pipeline, mod_handle: ModuleHandle, param_name: []const u8) OperationError!void {
         const mod = self.module_pool.getPtr(mod_handle) catch return OperationError.InvalidModule;
         const param = mod.getParamPtr(param_name) catch return OperationError.InvalidParam;
@@ -873,13 +870,6 @@ pub const Pipeline = struct {
             handles.append(self.allocator, h) catch unreachable;
         }
         return handles;
-    }
-
-    fn initParams(self: *Pipeline, module_handle: ModuleHandle) OperationError!void {
-        const module = self.module_pool.getPtr(module_handle) catch return OperationError.InvalidModule;
-        if (module.initParams) |initParamsFn| {
-            initParamsFn(self, module_handle) catch return OperationError.InitModuleFailed;
-        }
     }
 
     /// pub for util printing purposes
@@ -2241,7 +2231,7 @@ pub fn buildGraph(
     }
 }
 
-test "resetModuleParam restores initParams values" {
+test "resetModuleParam restores descriptor defaults" {
     const testing = std.testing;
     var pipe = try Pipeline.init(testing.allocator, testing.io, null, .{});
     defer pipe.deinit();
@@ -2249,6 +2239,7 @@ test "resetModuleParam restores initParams values" {
     const film = try pipe.addModule("filmcurv", "01");
     const brightness = pipe.getModuleParamPtr(film, "brightness") orelse return error.TestUnexpectedResult;
     try testing.expectApproxEqAbs(@as(f32, 2.22), brightness.get(f32), 0.0001);
+    try testing.expect(brightness.isDefault());
 
     try pipe.setModuleParam(film, "brightness", f32, 5.0);
     try pipe.setModuleParam(film, "contrast", f32, 3.0);
@@ -2256,6 +2247,7 @@ test "resetModuleParam restores initParams values" {
 
     const after = pipe.getModuleParamPtr(film, "brightness") orelse return error.TestUnexpectedResult;
     try testing.expectApproxEqAbs(@as(f32, 2.22), after.get(f32), 0.0001);
+    try testing.expect(after.isDefault());
     // reset touches only the requested parameter
     const contrast = pipe.getModuleParamPtr(film, "contrast") orelse return error.TestUnexpectedResult;
     try testing.expectApproxEqAbs(@as(f32, 3.0), contrast.get(f32), 0.0001);
@@ -2266,4 +2258,14 @@ test "resetModuleParam restores initParams values" {
     try pipe.resetModuleParam(color, "wb_coeff");
     const coeff = pipe.getModuleParamPtr(color, "wb_coeff") orelse return error.TestUnexpectedResult;
     try testing.expectEqual([3]f32{ 0, 0, 0 }, coeff.get([3]f32));
+
+    // string defaults are declared in the same descriptor
+    const raw = try pipe.addModule("i-raw", "01");
+    const filename = pipe.getModuleParamPtr(raw, "filename") orelse return error.TestUnexpectedResult;
+    try testing.expectEqualStrings("input.raw", filename.get([]const u8));
+    try pipe.setModuleParam(raw, "filename", []const u8, "x");
+    try testing.expectEqualStrings("x", filename.get([]const u8));
+    try pipe.resetModuleParam(raw, "filename");
+    try testing.expectEqualStrings("input.raw", filename.get([]const u8));
+    try testing.expect(filename.isDefault());
 }
