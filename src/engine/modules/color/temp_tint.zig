@@ -1,7 +1,7 @@
 // some functions to help with color tinting
 
 const std = @import("std");
-const api = @import("../api.zig");
+const api = @import("../module_api.zig");
 const Mat3 = api.math.Mat3;
 
 const Chromaticity = struct { x: f32, y: f32 };

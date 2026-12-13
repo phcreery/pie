@@ -6,7 +6,7 @@
 //! pair. To add a datatype, add one branch in `modifyOut` and `createNodes`,
 //! and add one shader.
 const std = @import("std");
-const api = @import("../api.zig");
+const api = @import("../module_api.zig");
 const slog = std.log.scoped(.format);
 
 fn isRggbU16(sock: *const api.Socket) bool {

@@ -1,6 +1,6 @@
 //! `o-qoi` sink: writes the sink's pixels as a Quite OK Image.
 
-const api = @import("../api.zig");
+const api = @import("../module_api.zig");
 const std = @import("std");
 const zigimg = @import("zigimg");
 

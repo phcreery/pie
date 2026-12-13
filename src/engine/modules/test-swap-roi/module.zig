@@ -1,4 +1,4 @@
-const api = @import("../api.zig");
+const api = @import("../module_api.zig");
 
 /// Test-only module: a passthrough compute (copy input -> output) whose output
 /// ROI is `input_roi` when `swap_roi == 0`, or `(h, w)` when `swap_roi == 1`.

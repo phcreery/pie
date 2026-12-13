@@ -3,7 +3,7 @@
 //! Node 1 reads the input texture and writes one f32 per channel to a
 //! storage buffer. Node 2 reads the buffer and writes the output texture.
 
-const api = @import("../api.zig");
+const api = @import("../module_api.zig");
 
 pub const def: api.ModuleDef = .{
     .desc = .{

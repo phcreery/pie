@@ -1,4 +1,4 @@
-const api = @import("../api.zig");
+const api = @import("../module_api.zig");
 const Mat3 = api.math.as(f32).Mat3;
 const libraw = @import("libraw");
 const std = @import("std");

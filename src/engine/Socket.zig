@@ -1,5 +1,5 @@
 const std = @import("std");
-const api = @import("modules/api.zig");
+const api = @import("modules/module_api.zig");
 const gpu = @import("gpu");
 const ROI = gpu.ROI;
 const ColorProfile = @import("ColorProfile.zig");

@@ -176,6 +176,16 @@ pub const Session = struct {
         self.needs_run = true;
     }
 
+    /// Restore a module parameter to its post-`initParams` default, recording
+    /// the change in history like a normal edit.
+    pub fn resetParam(self: *Self, handle: pie.pipeline.ModuleHandle, name: []const u8) void {
+        self.pipeline.resetModuleParam(handle, name) catch |err| {
+            slog.warn("reset_param '{s}' failed: {s}", .{ name, @errorName(err) });
+            return;
+        };
+        self.needs_run = true;
+    }
+
     /// Load catalog entry `index` into the editor (applied in `tick`).
     pub fn openImage(self: *Self, index: u32) void {
         self.pending_open = index;

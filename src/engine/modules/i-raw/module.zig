@@ -3,7 +3,7 @@ const slog = std.log.scoped(.@"i-raw");
 const image = @import("image_libraw.zig");
 const RawImage = @import("RawImage.zig");
 
-const api = @import("../api.zig");
+const api = @import("../module_api.zig");
 const math = @import("math");
 const Mat3 = math.as(f32).Mat3;
 const Vec4 = math.as(f32).Vec4;

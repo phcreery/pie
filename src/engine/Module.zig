@@ -1,5 +1,5 @@
 const std = @import("std");
-const api = @import("modules/api.zig");
+const api = @import("modules/module_api.zig");
 const pipeline = @import("pipeline.zig");
 const Param = @import("Param.zig");
 const ImgParams = @import("ImgParams.zig");
@@ -97,6 +97,13 @@ pub fn initFromDef(allocator: std.mem.Allocator, id: []const u8, def: api.Module
         self.params_ui[i] = ui;
     }
     return self;
+}
+
+/// Freeze every parameter's post-`initParams` value as its reset target.
+pub fn captureDefaults(mod: *Self, allocator: std.mem.Allocator) !void {
+    for (&mod.params) |*maybe_param| {
+        if (maybe_param.*) |*param| try param.captureDefault(allocator);
+    }
 }
 
 pub fn deinit(mod: *Self, allocator: std.mem.Allocator) void {

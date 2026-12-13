@@ -3,7 +3,7 @@ const gpu = @import("gpu");
 const std140 = @import("gpu").std140;
 const ROI = @import("gpu").ROI;
 const ColorProfile = @import("ColorProfile.zig");
-const api = @import("modules/api.zig");
+const api = @import("modules/module_api.zig");
 const print = @import("pipeline_print.zig");
 const perf = @import("pipeline_perf.zig");
 const Module = @import("Module.zig");
@@ -279,6 +279,8 @@ pub const Pipeline = struct {
 
         try self.module_name_map.put(fullname, module_handle);
         try self.initParams(module_handle);
+        const stored = try self.module_pool.getPtr(module_handle);
+        try stored.captureDefaults(self.allocator);
         return module_handle;
     }
 
@@ -531,6 +533,18 @@ pub const Pipeline = struct {
 
     pub fn setModuleParam(self: *Pipeline, mod_handle: ModuleHandle, param_name: []const u8, T: type, value: T) OperationError!void {
         try self.setModuleParamNoRecord(mod_handle, param_name, T, value);
+        self.history.recordParamDelta(mod_handle, param_name) catch return OperationError.RecorderFailed;
+    }
+
+    /// Restore a parameter to its module's post-`initParams` value. Uses the
+    /// same byte storage and history recording as a normal edit.
+    pub fn resetModuleParam(self: *Pipeline, mod_handle: ModuleHandle, param_name: []const u8) OperationError!void {
+        const mod = self.module_pool.getPtr(mod_handle) catch return OperationError.InvalidModule;
+        const param = mod.getParamPtr(param_name) catch return OperationError.InvalidParam;
+        if (!param.resetToDefault()) return OperationError.InvalidParam;
+        self.dirty = true;
+        mod.flags.dirty = true;
+        mod.flags.params_dirty = true;
         self.history.recordParamDelta(mod_handle, param_name) catch return OperationError.RecorderFailed;
     }
 
@@ -2225,4 +2239,31 @@ pub fn buildGraph(
             }
         }
     }
+}
+
+test "resetModuleParam restores initParams values" {
+    const testing = std.testing;
+    var pipe = try Pipeline.init(testing.allocator, testing.io, null, .{});
+    defer pipe.deinit();
+
+    const film = try pipe.addModule("filmcurv", "01");
+    const brightness = pipe.getModuleParamPtr(film, "brightness") orelse return error.TestUnexpectedResult;
+    try testing.expectApproxEqAbs(@as(f32, 2.22), brightness.get(f32), 0.0001);
+
+    try pipe.setModuleParam(film, "brightness", f32, 5.0);
+    try pipe.setModuleParam(film, "contrast", f32, 3.0);
+    try pipe.resetModuleParam(film, "brightness");
+
+    const after = pipe.getModuleParamPtr(film, "brightness") orelse return error.TestUnexpectedResult;
+    try testing.expectApproxEqAbs(@as(f32, 2.22), after.get(f32), 0.0001);
+    // reset touches only the requested parameter
+    const contrast = pipe.getModuleParamPtr(film, "contrast") orelse return error.TestUnexpectedResult;
+    try testing.expectApproxEqAbs(@as(f32, 3.0), contrast.get(f32), 0.0001);
+
+    // vector defaults restore the whole array in one edit
+    const color = try pipe.addModule("color", "01");
+    try pipe.setModuleParam(color, "wb_coeff", [3]f32, .{ 1, 2, 3 });
+    try pipe.resetModuleParam(color, "wb_coeff");
+    const coeff = pipe.getModuleParamPtr(color, "wb_coeff") orelse return error.TestUnexpectedResult;
+    try testing.expectEqual([3]f32{ 0, 0, 0 }, coeff.get([3]f32));
 }

@@ -20,7 +20,7 @@ pub const pipeline = @import("pipeline.zig");
 pub const graphs = @import("graphs.zig");
 pub const history = @import("histlist.zig");
 pub const serdes = @import("serdes.zig");
-pub const api = @import("modules/api.zig");
+pub const api = @import("modules/module_api.zig");
 pub const modules = @import("modules/modules.zig");
 pub const Param = @import("Param.zig");
 

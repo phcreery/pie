@@ -1,5 +1,5 @@
 const std = @import("std");
-const api = @import("modules/api.zig");
+const api = @import("modules/module_api.zig");
 const Module = @import("Module.zig");
 const pipeline = @import("pipeline.zig");
 const std140 = @import("gpu").std140;
@@ -15,6 +15,10 @@ const Self = @This();
 
 desc: api.ParamDesc,
 bytes: []u8, // we will store the value as bytes, and interpret it based on the type
+
+/// Full byte copy of the value after the module's `initParams` hook ran.
+/// `null` until the pipeline captures it; reset writes these bytes back.
+default_bytes: ?[]u8 = null,
 
 /// Create a zero-valued param from a descriptor. The value is written later
 /// with `set` (module `initParams` hooks or serdes).
@@ -36,6 +40,23 @@ pub fn init(allocator: std.mem.Allocator, desc: api.ParamDesc, initial: anytype)
 
 pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
     allocator.free(self.bytes);
+    if (self.default_bytes) |bytes| allocator.free(bytes);
+}
+
+/// Freeze the current value as the reset target. Called once per module
+/// after `initParams`; loading a graph may overwrite the live value later.
+pub fn captureDefault(self: *Self, allocator: std.mem.Allocator) !void {
+    if (self.default_bytes) |bytes| allocator.free(bytes);
+    self.default_bytes = try allocator.dupe(u8, self.bytes);
+}
+
+/// Restore the captured default in place. Returns false when no default
+/// was captured (e.g. a param created outside a pipeline).
+pub fn resetToDefault(self: *Self) bool {
+    const default = self.default_bytes orelse return false;
+    if (default.len != self.bytes.len) return false;
+    @memcpy(self.bytes, default);
+    return true;
 }
 
 pub fn set(self: *Self, v: anytype) !void {

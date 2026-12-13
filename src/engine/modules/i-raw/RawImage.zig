@@ -1,5 +1,5 @@
 const std = @import("std");
-const api = @import("../api.zig");
+const api = @import("../module_api.zig");
 
 // https://exiftool.org/TagNames/EXIF.html#LightSource
 pub const LigthSourceWBCoeffs = struct {

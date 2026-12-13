@@ -1,4 +1,4 @@
-const api = @import("../api.zig");
+const api = @import("../module_api.zig");
 const std = @import("std");
 const slog = std.log.scoped(.downscale);
 

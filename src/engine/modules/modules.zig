@@ -1,5 +1,5 @@
 const std = @import("std");
-const api = @import("api.zig");
+const api = @import("module_api.zig");
 
 /// Raw image loading for integration tests and tools.
 pub const i_raw = struct {

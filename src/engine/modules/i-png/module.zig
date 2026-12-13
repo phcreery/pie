@@ -1,7 +1,7 @@
 const std = @import("std");
 const slog = std.log.scoped(.@"i-png");
 const stbi = @import("stbi");
-const api = @import("../api.zig");
+const api = @import("../module_api.zig");
 
 pub const def: api.ModuleDef = .{
     .desc = .{

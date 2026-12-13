@@ -1,4 +1,4 @@
-const api = @import("../api.zig");
+const api = @import("../module_api.zig");
 
 pub const def: api.ModuleDef = .{
     .desc = .{

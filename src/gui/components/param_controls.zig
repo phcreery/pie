@@ -3,7 +3,8 @@
 //! The panel gives each parameter a visible label next to its widget. Node
 //! bodies are narrow, so there the name becomes a text row above a widget with
 //! a hidden `##` label. Both modes read and write the live parameter bytes and
-//! go through `Session.setParam`, so undo behaviour is identical.
+//! go through `Session.setParam`, so undo behaviour is identical. Right-clicking
+//! an editable widget opens a `Reset` entry for the module's post-init default.
 
 const std = @import("std");
 const ig = @import("cimgui");
@@ -126,6 +127,7 @@ fn drawSlider(
             if (ig.igSliderFloatEx(label.ptr, &value, slider.min, slider.max, format.ptr, 0)) {
                 s.setParam(handle, param.desc.name, f32, value);
             }
+            paramContextMenu(s, handle, param);
         },
         .i32 => {
             var value = read(param, i32, 0);
@@ -134,6 +136,7 @@ fn drawSlider(
             if (ig.igSliderInt(label.ptr, &value, @intFromFloat(@floor(slider.min)), @intFromFloat(@ceil(slider.max)))) {
                 s.setParam(handle, param.desc.name, i32, value);
             }
+            paramContextMenu(s, handle, param);
         },
         else => unreachable,
     }
@@ -178,6 +181,7 @@ fn drawSliders(
         };
 
         if (ig.igSliderFloatEx(id.ptr, &values[i], sliders.min, sliders.max, format.ptr, 0)) changed = true;
+        paramContextMenu(s, handle, param);
     }
 
     _ = param_index; // ids are per element and scoped by drawParam's push
@@ -226,6 +230,7 @@ fn drawCombo(
     if (ig.igCombo(label.ptr, &current, @ptrCast(items_z.ptr))) {
         s.setParam(handle, param.desc.name, u32, @intCast(current));
     }
+    paramContextMenu(s, handle, param);
 }
 
 fn drawCheckbox(
@@ -240,6 +245,7 @@ fn drawCheckbox(
     if (ig.igCheckbox(label.ptr, &value)) {
         s.setParam(handle, param.desc.name, i32, if (value) 1 else 0);
     }
+    paramContextMenu(s, handle, param);
 }
 
 fn drawText(
@@ -262,6 +268,7 @@ fn drawText(
         const text = std.mem.sliceTo(&buf, 0);
         s.setParam(handle, param.desc.name, []const u8, text);
     }
+    paramContextMenu(s, handle, param);
 }
 
 fn drawReadonly(param: *const pie.api.Param) void {
@@ -279,6 +286,22 @@ fn drawReadonly(param: *const pie.api.Param) void {
 // ------------------------------------------------------------------
 // helpers
 // ------------------------------------------------------------------
+
+/// Right-click menu for the item just submitted. ImGui binds the popup to the
+/// last item's id/rect, so every slider element gets its own menu that resets
+/// the whole parameter.
+fn paramContextMenu(s: *session.Session, handle: pie.pipeline.ModuleHandle, param: *const pie.api.Param) void {
+    if (!ig.igBeginPopupContextItem()) return;
+    defer ig.igEndPopup();
+
+    const at_default = if (param.default_bytes) |default|
+        std.mem.eql(u8, default, param.bytes)
+    else
+        true;
+    if (ig.igMenuItemEx("Reset", "", false, !at_default)) {
+        s.resetParam(handle, param.desc.name);
+    }
+}
 
 /// Name as its own row, used by node bodies above the widget.
 fn drawName(param: *const pie.api.Param) void {

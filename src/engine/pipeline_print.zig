@@ -3,7 +3,7 @@
 
 const std = @import("std");
 const pipeline = @import("pipeline.zig");
-const api = @import("modules/api.zig");
+const api = @import("modules/module_api.zig");
 const gpu = @import("gpu");
 const wgpu = @import("wgpu");
 const ROI = gpu.ROI;
