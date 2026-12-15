@@ -93,7 +93,7 @@ pub const ParamCfgEntry = struct {
             return;
         };
         const pdesc = param.desc;
-        switch (pdesc.typ) {
+        switch (pdesc.typ()) {
             .f32 => {
                 const values = std.mem.bytesAsSlice(f32, param.bytes);
                 var value_tokens = std.mem.splitScalar(u8, value_text, ':');

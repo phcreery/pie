@@ -41,9 +41,6 @@ pub const DataType = enum {
     }
 };
 
-/// What a socket carries: a texture with a channel layout, a storage buffer, or
-/// a wildcard resolved from the connection. Only the texture case has a GPU
-/// representation; the pipeline switches on the tag before allocating.
 pub const Resource = union(enum) {
     texture: gpu.Channels,
     buffer,
@@ -75,7 +72,6 @@ pub const Resource = union(enum) {
     }
 };
 
-/// How a parameter's value bytes are encoded.
 pub const ParamType = enum {
     i32,
     f32,
@@ -83,24 +79,43 @@ pub const ParamType = enum {
     enum_u32,
 };
 
-/// Initial/reset value for a parameter, tagged like `ParamType`.
-pub const ParamDefault = union(ParamType) {
-    i32: []const i32,
-    f32: []const f32,
-    str: []const u8,
-    enum_u32: []const u32,
+pub const ParamTypeSpec = union(ParamType) {
+    i32: IntSpec,
+    f32: FloatSpec,
+    str: StringSpec,
+    enum_u32: EnumSpec,
+
+    pub const IntSpec = struct {
+        default: ?[]const i32 = null,
+    };
+    pub const FloatSpec = struct {
+        default: ?[]const f32 = null,
+    };
+    pub const EnumSpec = struct {
+        /// Names of the `enum_u32` values, in value order.
+        names: []const []const u8 = &.{},
+        default: ?[]const u32 = null,
+    };
+    pub const StringSpec = struct {
+        default: ?[]const u8 = null,
+    };
 };
 
-/// A module parameter: its name, element count and element type. Part of the
-/// module API — `ModuleDesc.params` is an array of these.
 pub const ParamDesc = struct {
     name: []const u8,
     len: u32,
-    typ: ParamType,
-    /// Names of the `enum_u32` values, in value order.
-    enum_names: []const []const u8 = &.{},
-    /// Value written at creation and restored by Reset. Omitted means zero.
-    default: ?ParamDefault = null,
+    type: ParamTypeSpec,
+
+    pub fn typ(self: ParamDesc) ParamType {
+        return std.meta.activeTag(self.type);
+    }
+
+    pub fn enumNames(self: ParamDesc) []const []const u8 {
+        return switch (self.type) {
+            .enum_u32 => |spec| spec.names,
+            else => &.{},
+        };
+    }
 };
 
 pub const ShaderTypeEnum = enum {

@@ -6,8 +6,8 @@ pub const def: api.ModuleDef = .{
         .name = "test-multiply",
         .type = .compute,
         .params = &.{
-            .{ .name = "multiplier", .len = 1, .typ = .f32, .default = .{ .f32 = &.{3.0} } },
-            .{ .name = "adder", .len = 1, .typ = .f32, .default = .{ .f32 = &.{3.0} } },
+            .{ .name = "multiplier", .len = 1, .type = .{ .f32 = .{ .default = &.{3.0} } } },
+            .{ .name = "adder", .len = 1, .type = .{ .f32 = .{ .default = &.{3.0} } } },
         },
         .params_ui = &.{
             .{ .name = "multiplier", .control = .{ .slider = .{ .min = -8, .max = 8, .step = 0.1 } } },

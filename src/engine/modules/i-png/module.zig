@@ -8,7 +8,7 @@ pub const def: api.ModuleDef = .{
         .name = "i-png",
         .type = .source,
         .params = &.{
-            .{ .name = "filename", .len = 256, .typ = .str },
+            .{ .name = "filename", .len = 256, .type = .{ .str = .{} } },
         },
         .params_ui = &.{
             .{ .name = "filename", .control = .{ .readonly = {} } },

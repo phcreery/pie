@@ -28,7 +28,7 @@ pub fn GpuParams(comptime module_desc: ModuleDesc) type {
     var attrs: [n]std.builtin.Type.Struct.FieldAttributes = @splat(.{});
     var len: usize = 0;
     for (module_desc.params) |param| {
-        if (param.typ == .str) continue;
+        if (param.typ() == .str) continue;
         names[len] = nameZ(param.name);
         field_types[len] = paramType(param);
         len += 1;
@@ -39,7 +39,7 @@ pub fn GpuParams(comptime module_desc: ModuleDesc) type {
 
 /// The shader type of `param`. Its std140 layout is the layout the engine packs.
 fn paramType(comptime param: pie_spirv.ParamDesc) type {
-    const Elem = switch (param.typ) {
+    const Elem = switch (param.typ()) {
         .f32 => f32,
         .i32 => i32,
         .enum_u32 => enumType(param),
@@ -49,12 +49,12 @@ fn paramType(comptime param: pie_spirv.ParamDesc) type {
 }
 
 fn enumType(comptime param: pie_spirv.ParamDesc) type {
-    if (param.enum_names.len == 0) {
+    if (param.enumNames().len == 0) {
         @compileError("enum_u32 param '" ++ param.name ++ "' has no enum_names");
     }
-    var values: [param.enum_names.len]u32 = undefined;
+    var values: [param.enumNames().len]u32 = undefined;
     for (&values, 0..) |*value, i| value.* = @intCast(i);
-    return @Enum(u32, .exhaustive, param.enum_names, &values);
+    return @Enum(u32, .exhaustive, param.enumNames(), &values);
 }
 
 fn nameZ(comptime name: []const u8) [:0]const u8 {

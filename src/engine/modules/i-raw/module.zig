@@ -13,7 +13,7 @@ pub const def: api.ModuleDef = .{
         .name = "i-raw",
         .type = .source,
         .params = &.{
-            .{ .name = "filename", .len = 256, .typ = .str, .default = .{ .str = "input.raw" } },
+            .{ .name = "filename", .len = 256, .type = .{ .str = .{ .default = "input.raw" } } },
         },
         .params_ui = &.{
             .{ .name = "filename", .control = .{ .readonly = {} } },

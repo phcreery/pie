@@ -31,9 +31,6 @@ pub const ModulesPanel = struct {
         }
         defer ig.igEnd();
 
-        ig.igText("pipeline modules");
-        ig.igSeparator();
-
         var index: usize = 0;
         var it = s.pipeline.module_pool.liveHandles();
         while (it.next()) |handle| {

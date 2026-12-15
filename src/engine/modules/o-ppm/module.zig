@@ -9,7 +9,7 @@ pub const def: api.ModuleDef = .{
         .type = .sink,
         .params_ui = &.{},
         .params = &.{
-            .{ .name = "filename", .len = 256, .typ = .str, .default = .{ .str = "output.ppm" } },
+            .{ .name = "filename", .len = 256, .type = .{ .str = .{ .default = "output.ppm" } } },
         },
         .sockets = &.{
             .{

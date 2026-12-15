@@ -17,6 +17,18 @@ pub const MenuBar = struct {
         const label = std.mem.printSentinel(&label_buf, "{s}##view", .{viewName(gui.view)}, 0) catch "##view";
         if (ig.igButton(label.ptr)) gui.view = switchView(gui.view);
 
+        // Switch between image and node graph inside the darkroom
+        if (gui.view == .darkroom) {
+            ig.igSameLineEx(0, 8);
+            const mode_label = switch (gui.darkroom.mode) {
+                .image => "Image##mode",
+                .graph => "Graph##mode",
+            };
+            if (ig.igButton(mode_label)) {
+                gui.darkroom.mode = if (gui.darkroom.mode == .image) .graph else .image;
+            }
+        }
+
         if (ig.igBeginMenu("File")) {
             if (ig.igMenuItemEx("Reload catalog", "", false, true)) {
                 s.reloadCatalog();

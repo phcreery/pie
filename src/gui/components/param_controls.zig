@@ -36,22 +36,22 @@ pub const Rows = struct {
 /// invalid or skipped parameters contribute nothing.
 pub fn rows(param: *const pie.api.Param, control: ui.Control) Rows {
     return switch (control) {
-        .slider => switch (param.desc.typ) {
+        .slider => switch (param.desc.typ()) {
             .f32, .i32 => .{ .text = 1, .frame = 1 },
             else => .{},
         },
         .sliders => |sliders| blk: {
-            if (param.desc.typ != .f32) break :blk .{};
+            if (param.desc.typ() != .f32) break :blk .{};
             const n = @min(sliders.n, @as(usize, param.desc.len));
             if (n == 0 or n > 4) break :blk .{};
             break :blk .{ .text = 1, .frame = n };
         },
         .combo => |combo| if (combo.items.len == 0) .{} else .{ .text = 1, .frame = 1 },
-        .checkbox => switch (param.desc.typ) {
+        .checkbox => switch (param.desc.typ()) {
             .i32 => .{ .frame = 1 },
             else => .{},
         },
-        .text => switch (param.desc.typ) {
+        .text => switch (param.desc.typ()) {
             .str => .{ .text = 1, .frame = 1 },
             else => .{},
         },
@@ -117,7 +117,7 @@ fn drawSlider(
 ) void {
     var label_buf: [160]u8 = undefined;
     const suffix = slider.suffix orelse "";
-    switch (param.desc.typ) {
+    switch (param.desc.typ()) {
         .f32 => {
             var value = read(param, f32, 0);
             var format_buf: [32]u8 = undefined;
@@ -150,7 +150,7 @@ fn drawSliders(
     param_index: u32,
     mode: Mode,
 ) void {
-    if (param.desc.typ != .f32) return; // only float arrays are supported for now
+    if (param.desc.typ() != .f32) return; // only float arrays are supported for now
 
     // declared element count, bounded by the storage the param actually has
     const n = @min(sliders.n, @as(usize, param.desc.len));
@@ -222,7 +222,7 @@ fn drawCombo(
     const label = labelZ(&label_buf, param, param_index, mode);
     if (mode == .node) drawName(param);
 
-    var current: i32 = switch (param.desc.typ) {
+    var current: i32 = switch (param.desc.typ()) {
         .i32 => read(param, i32, 0),
         .enum_u32 => @intCast(read(param, u32, 0)),
         else => 0,
@@ -274,7 +274,7 @@ fn drawText(
 fn drawReadonly(param: *const pie.api.Param) void {
     var buf: [384]u8 = undefined;
     const name = param.desc.name;
-    const text = switch (param.desc.typ) {
+    const text = switch (param.desc.typ()) {
         .f32 => std.mem.printSentinel(&buf, "{s}: {d:.2}", .{ name, read(param, f32, 0) }, 0) catch return,
         .i32 => std.mem.printSentinel(&buf, "{s}: {d}", .{ name, read(param, i32, 0) }, 0) catch return,
         .str => std.mem.printSentinel(&buf, "{s}: {s}", .{ name, readStr(param) }, 0) catch return,

@@ -7,8 +7,8 @@ pub const def: api.ModuleDef = .{
         .name = "crop",
         .type = .compute,
         .params = &.{
-            .{ .name = "rotation", .len = 1, .typ = .f32 },
-            .{ .name = "meta_rotation_deg", .len = 1, .typ = .f32 },
+            .{ .name = "rotation", .len = 1, .type = .{ .f32 = .{} } },
+            .{ .name = "meta_rotation_deg", .len = 1, .type = .{ .f32 = .{} } },
         },
         .params_ui = &.{
             .{ .name = "rotation", .control = .{ .slider = .{ .min = -180, .max = 180, .step = 0.5, .suffix = " deg" } } },

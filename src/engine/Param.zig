@@ -19,7 +19,7 @@ bytes: []u8, // we will store the value as bytes, and interpret it based on the 
 /// Create a param from a descriptor, initializing it from the descriptor's
 /// `default`. Missing defaults are zero.
 pub fn fromDesc(allocator: std.mem.Allocator, desc: api.ParamDesc) !Self {
-    const bytes = try allocator.alloc(u8, size_cpu(desc.len, desc.typ));
+    const bytes = try allocator.alloc(u8, size_cpu(desc.len, desc.typ()));
     errdefer allocator.free(bytes);
     var self = Self{
         .desc = desc,
@@ -43,14 +43,12 @@ pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
 /// Zero the storage, then write the descriptor's default value into it.
 fn applyDescriptorDefault(self: *Self) !void {
     @memset(self.bytes, 0);
-    const default = self.desc.default orelse return;
 
-    switch (default) {
-        .i32 => |values| try self.copyDefault(i32, .i32, values),
-        .f32 => |values| try self.copyDefault(f32, .f32, values),
-        .enum_u32 => |values| try self.copyDefault(u32, .enum_u32, values),
-        .str => |text| {
-            if (self.desc.typ != .str) return error.InvalidParamDefault;
+    switch (self.desc.type) {
+        .i32 => |spec| if (spec.default) |values| try self.copyDefault(i32, .i32, values),
+        .f32 => |spec| if (spec.default) |values| try self.copyDefault(f32, .f32, values),
+        .enum_u32 => |spec| if (spec.default) |values| try self.copyDefault(u32, .enum_u32, values),
+        .str => |spec| if (spec.default) |text| {
             if (text.len >= self.bytes.len) return error.InvalidParamDefault;
             @memcpy(self.bytes[0..text.len], text);
         },
@@ -58,7 +56,7 @@ fn applyDescriptorDefault(self: *Self) !void {
 }
 
 fn copyDefault(self: *Self, comptime T: type, typ: api.ParamType, values: []const T) !void {
-    if (self.desc.typ != typ) return error.InvalidParamDefault;
+    if (self.desc.typ() != typ) return error.InvalidParamDefault;
     if (values.len != self.desc.len) return error.InvalidParamDefault;
     const bytes = std.mem.sliceAsBytes(values);
     if (bytes.len != self.bytes.len) return error.InvalidParamDefault;
@@ -73,16 +71,17 @@ pub fn resetToDefault(self: *Self) bool {
 
 /// Whether the live value matches the descriptor default.
 pub fn isDefault(self: Self) bool {
-    const default = self.desc.default orelse {
-        for (self.bytes) |byte| if (byte != 0) return false;
-        return true;
+    return switch (self.desc.type) {
+        .i32 => |spec| if (spec.default) |values| self.matchesDefault(i32, values) else self.isZero(),
+        .f32 => |spec| if (spec.default) |values| self.matchesDefault(f32, values) else self.isZero(),
+        .enum_u32 => |spec| if (spec.default) |values| self.matchesDefault(u32, values) else self.isZero(),
+        .str => |spec| if (spec.default) |text| std.mem.eql(u8, self.get([]const u8), text) else self.isZero(),
     };
-    return switch (default) {
-        .i32 => |values| self.matchesDefault(i32, values),
-        .f32 => |values| self.matchesDefault(f32, values),
-        .enum_u32 => |values| self.matchesDefault(u32, values),
-        .str => |text| std.mem.eql(u8, self.get([]const u8), text),
-    };
+}
+
+fn isZero(self: Self) bool {
+    for (self.bytes) |byte| if (byte != 0) return false;
+    return true;
 }
 
 fn matchesDefault(self: Self, comptime T: type, values: []const T) bool {
@@ -135,7 +134,7 @@ pub const Value = union(api.ParamType) {
 };
 
 pub fn value(self: Self) Value {
-    return switch (self.desc.typ) {
+    return switch (self.desc.typ()) {
         .i32 => .{ .i32 = std.mem.bytesAsSlice(i32, self.bytes[0 .. self.desc.len * @sizeOf(i32)]) },
         .f32 => .{ .f32 = std.mem.bytesAsSlice(f32, self.bytes[0 .. self.desc.len * @sizeOf(f32)]) },
         .str => .{ .str = std.mem.sliceTo(self.bytes, 0) },
@@ -158,7 +157,7 @@ pub fn size_cpu(len: u32, typ: api.ParamType) usize {
 // ================
 
 pub fn size(self: Self) usize {
-    return switch (self.desc.typ) {
+    return switch (self.desc.typ()) {
         .i32 => switch (self.desc.len) {
             1 => std140.size(i32),
             // 2 => std140.size([2]i32)
@@ -182,7 +181,7 @@ pub fn size(self: Self) usize {
 }
 
 pub fn alignment(self: Self) usize {
-    return switch (self.desc.typ) {
+    return switch (self.desc.typ()) {
         .i32 => switch (self.desc.len) {
             1 => std140.alignment(i32),
             else => unreachable,
@@ -205,7 +204,7 @@ pub fn alignment(self: Self) usize {
 }
 
 pub fn writeBytes(self: Self, buf: []u8) void {
-    switch (self.desc.typ) {
+    switch (self.desc.typ()) {
         .i32 => {
             @memcpy(buf[0..self.bytes.len], self.bytes);
         },
@@ -267,9 +266,9 @@ test "layoutTaggedUnion" {
     defer allocator.free(buf);
 
     var tu = [_]Self{
-        try Self.init(allocator, .{ .name = "a", .len = 1, .typ = .f32 }, @as(f32, 3.14)),
-        try Self.init(allocator, .{ .name = "b", .len = 1, .typ = .i32 }, @as(i32, 42)),
-        try Self.init(allocator, .{ .name = "c", .len = 1, .typ = .f32 }, @as(f32, 2.718)),
+        try Self.init(allocator, .{ .name = "a", .len = 1, .type = .{ .f32 = .{} } }, @as(f32, 3.14)),
+        try Self.init(allocator, .{ .name = "b", .len = 1, .type = .{ .i32 = .{} } }, @as(i32, 42)),
+        try Self.init(allocator, .{ .name = "c", .len = 1, .type = .{ .f32 = .{} } }, @as(f32, 2.718)),
     };
     defer for (&tu) |*param| param.deinit(allocator);
 
@@ -307,9 +306,9 @@ test "layoutTaggedUnion null arr" {
     defer allocator.free(buf);
 
     const tua = [4]?Self{
-        try Self.init(allocator, .{ .name = "a", .len = 1, .typ = .f32 }, @as(f32, 3.14)),
-        try Self.init(allocator, .{ .name = "b", .len = 1, .typ = .i32 }, @as(i32, 42)),
-        try Self.init(allocator, .{ .name = "c", .len = 1, .typ = .f32 }, @as(f32, 2.718)),
+        try Self.init(allocator, .{ .name = "a", .len = 1, .type = .{ .f32 = .{} } }, @as(f32, 3.14)),
+        try Self.init(allocator, .{ .name = "b", .len = 1, .type = .{ .i32 = .{} } }, @as(i32, 42)),
+        try Self.init(allocator, .{ .name = "c", .len = 1, .type = .{ .f32 = .{} } }, @as(f32, 2.718)),
         null,
     };
     defer for (&tua) |*maybe_param_ptr| {
@@ -338,7 +337,7 @@ test "Param f32 get/set" {
     const Param = @This();
     var param = try Param.init(
         allocator,
-        .{ .name = "test_param", .len = 1, .typ = .f32 },
+        .{ .name = "test_param", .len = 1, .type = .{ .f32 = .{} } },
         @as(f32, 3.14),
     );
     defer param.deinit(allocator);
@@ -356,7 +355,7 @@ test "Param [2]f32 get/set" {
     const Param = @This();
     var param = try Param.init(
         allocator,
-        .{ .name = "test_param", .len = 2, .typ = .f32 },
+        .{ .name = "test_param", .len = 2, .type = .{ .f32 = .{} } },
         @as([2]f32, .{ 3.14, 2.718 }),
     );
     defer param.deinit(allocator);
@@ -381,8 +380,7 @@ test "Param [2]enum_u32 get/set and std140 layout" {
         .{
             .name = "mask",
             .len = 2,
-            .typ = .enum_u32,
-            .enum_names = &.{ "none", "a", "b" },
+            .type = .{ .enum_u32 = .{ .names = &.{ "none", "a", "b" } } },
         },
         @as([2]u32, .{ 2, 5 }),
     );
@@ -407,7 +405,7 @@ test "Param module init string" {
     const Param = @This();
     var param = try Param.init(
         allocator,
-        .{ .name = "test_param", .len = 256, .typ = .str },
+        .{ .name = "test_param", .len = 256, .type = .{ .str = .{} } },
         @as([]const u8, "asdf"),
     );
     defer param.deinit(allocator);

@@ -8,7 +8,7 @@ pub const def: api.ModuleDef = .{
         .type = .compute,
         .params_ui = &.{},
         .params = &.{
-            .{ .name = "value", .len = 1, .typ = .f32 },
+            .{ .name = "value", .len = 1, .type = .{ .f32 = .{} } },
         },
         .sockets = &.{
             .{

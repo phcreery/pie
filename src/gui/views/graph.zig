@@ -107,6 +107,11 @@ pub const GraphView = struct {
 
         self.editor.end();
 
+        if (ig.igBeginPopupContextWindowEx("##nodegraph_menu", ig.ImGuiPopupFlags_MouseButtonRight)) {
+            defer ig.igEndPopup();
+            if (ig.igMenuItemEx("Fit", null, false, true)) self.requestFit();
+        }
+
         if (self.needs_fit) {
             self.needs_fit = false;
             self.editor.fit();

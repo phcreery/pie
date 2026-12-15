@@ -1,4 +1,4 @@
-//! The darkroom view: a split of the modules panel (left) and the image
+//! The darkroom view: a split of the image (left) and the modules panel
 //! (right). The splitter between them is draggable.
 //!
 //! The image itself is blitted by the app (`src/app/blit.zig`) into
@@ -23,8 +23,6 @@ pub const Darkroom = struct {
     const splitter_w: f32 = 6;
     const min_panel_w: f32 = 180;
     const min_image_w: f32 = 160;
-    /// height of the mode switch strip above the content
-    const toolbar_h: f32 = 28;
 
     /// Image or node graph in the content area.
     mode: Mode = .image,
@@ -36,9 +34,9 @@ pub const Darkroom = struct {
     last_mouse: [2]f32 = .{ 0, 0 },
     last_zoom: f32 = 1,
 
-    /// left panel visibility, toggled from the menu bar
+    /// right panel visibility, toggled from the menu bar
     panel_open: bool = true,
-    /// left panel width in imgui logical units, dragged by the splitter
+    /// right panel width in imgui logical units, dragged by the splitter
     panel_w: f32 = 340,
 
     /// main viewport's work area (below the menu bar), imgui logical units
@@ -64,9 +62,6 @@ pub const Darkroom = struct {
         self.work_pos = .{ viewport.*.WorkPos.x, viewport.*.WorkPos.y };
         self.work_size = .{ viewport.*.WorkSize.x, viewport.*.WorkSize.y };
 
-        const content_y = self.work_pos[1] + toolbar_h;
-        const content_h = @max(0, self.work_size[1] - toolbar_h);
-
         var panel: f32 = 0;
         if (self.panel_open and self.work_size[0] > min_panel_w + splitter_w + min_image_w) {
             self.panel_w = std.math.clamp(self.panel_w, min_panel_w, self.work_size[0] - splitter_w - min_image_w);
@@ -76,79 +71,38 @@ pub const Darkroom = struct {
         // imgui works in logical units, the blit in framebuffer pixels
         const dpi = sapp.dpiScale();
         self.image_rect = .{
-            .x = (self.work_pos[0] + panel) * dpi,
-            .y = content_y * dpi,
+            .x = self.work_pos[0] * dpi,
+            .y = self.work_pos[1] * dpi,
             .w = (self.work_size[0] - panel) * dpi,
-            .h = content_h * dpi,
+            .h = self.work_size[1] * dpi,
         };
         self.graph_rect = .{
-            .x = self.work_pos[0] + panel,
-            .y = content_y,
+            .x = self.work_pos[0],
+            .y = self.work_pos[1],
             .w = self.work_size[0] - panel,
-            .h = content_h,
+            .h = self.work_size[1],
         };
     }
 
     pub fn draw(self: *Darkroom, s: *session.Session) void {
-        self.drawToolbar();
         if (self.panel_open) {
             ModulesPanel.draw(s, .{
-                .x = self.work_pos[0],
-                .y = self.work_pos[1] + toolbar_h,
+                .x = self.work_pos[0] + self.work_size[0] - self.panel_w,
+                .y = self.work_pos[1],
                 .w = self.panel_w,
-                .h = self.work_size[1] - toolbar_h,
+                .h = self.work_size[1],
             });
             self.drawSplitter();
         }
         if (self.mode == .graph) self.graph.draw(s, self.graph_rect);
     }
 
-    /// The darkroom's own mode switch: image vs. node graph.
-    fn drawToolbar(self: *Darkroom) void {
-        const flags = ig.ImGuiWindowFlags_NoTitleBar |
-            ig.ImGuiWindowFlags_NoResize |
-            ig.ImGuiWindowFlags_NoMove |
-            ig.ImGuiWindowFlags_NoScrollbar |
-            ig.ImGuiWindowFlags_NoScrollWithMouse |
-            ig.ImGuiWindowFlags_NoSavedSettings |
-            ig.ImGuiWindowFlags_NoBringToFrontOnFocus;
-
-        ig.igSetNextWindowPos(.{ .x = self.work_pos[0], .y = self.work_pos[1] }, ig.ImGuiCond_Always);
-        ig.igSetNextWindowSize(.{ .x = self.work_size[0], .y = toolbar_h }, ig.ImGuiCond_Always);
-        if (!ig.igBegin("##darkroom_toolbar", null, flags)) {
-            ig.igEnd();
-            return;
-        }
-        defer ig.igEnd();
-
-        if (self.modeButton("Image", self.mode == .image)) self.mode = .image;
-        ig.igSameLineEx(0, 8);
-        if (self.modeButton("Graph", self.mode == .graph)) self.mode = .graph;
-
-        if (self.mode == .graph) {
-            ig.igSameLineEx(0, 16);
-            if (ig.igButton("Fit")) self.graph.requestFit();
-            ig.igSameLineEx(0, 12);
-            ig.igTextDisabled("%s", "drag a pin to connect, Delete removes, scroll zooms, ctrl/middle-drag pans, shift+click adds");
-        }
-    }
-
-    fn modeButton(self: *Darkroom, label: [*c]const u8, active: bool) bool {
-        _ = self;
-        if (active) {
-            ig.igPushStyleColor(ig.ImGuiCol_Button, ig.igGetColorU32(ig.ImGuiCol_ButtonActive));
-            defer ig.igPopStyleColor();
-            return ig.igButton(label);
-        }
-        return ig.igButton(label);
-    }
-
     /// A narrow, transparent strip holding the drag handle between the panel
     /// and the image.
     fn drawSplitter(self: *Darkroom) void {
-        const x = self.work_pos[0] + self.panel_w;
-        const y = self.work_pos[1] + toolbar_h;
-        const h = self.work_size[1] - toolbar_h;
+        const x = self.work_pos[0] + self.work_size[0] - self.panel_w - splitter_w;
+        const y = self.work_pos[1];
+        const h = self.work_size[1];
 
         const flags = ig.ImGuiWindowFlags_NoTitleBar |
             ig.ImGuiWindowFlags_NoResize |
@@ -172,7 +126,7 @@ pub const Darkroom = struct {
         _ = ig.igInvisibleButton("##grip", .{ .x = splitter_w, .y = h }, ig.ImGuiButtonFlags_None);
         if (ig.igIsItemActive()) {
             const max_panel = @max(min_panel_w, self.work_size[0] - splitter_w - min_image_w);
-            self.panel_w = std.math.clamp(self.panel_w + ig.igGetIO().*.MouseDelta.x, min_panel_w, max_panel);
+            self.panel_w = std.math.clamp(self.panel_w - ig.igGetIO().*.MouseDelta.x, min_panel_w, max_panel);
         }
         if (ig.igIsItemHovered(ig.ImGuiHoveredFlags_None)) {
             ig.igSetMouseCursor(ig.ImGuiMouseCursor_ResizeEW);

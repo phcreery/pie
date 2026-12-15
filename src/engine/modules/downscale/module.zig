@@ -7,7 +7,7 @@ pub const def: api.ModuleDef = .{
         .name = "downscale",
         .type = .compute,
         .params = &.{
-            .{ .name = "max_edge", .len = 1, .typ = .i32, .default = .{ .i32 = &.{256} } },
+            .{ .name = "max_edge", .len = 1, .type = .{ .i32 = .{ .default = &.{256} } } },
         },
         .params_ui = &.{
             .{ .name = "max_edge", .control = .{ .slider = .{ .min = 16, .max = 4096, .step = 1, .suffix = " px" } } },

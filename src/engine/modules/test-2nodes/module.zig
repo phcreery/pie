@@ -6,7 +6,7 @@ pub const def: api.ModuleDef = .{
         .type = .compute,
         .params_ui = &.{},
         .params = &.{
-            .{ .name = "value", .len = 1, .typ = .i32, .default = .{ .i32 = &.{1} } },
+            .{ .name = "value", .len = 1, .type = .{ .i32 = .{ .default = &.{1} } } },
         },
         .sockets = &.{
             .{

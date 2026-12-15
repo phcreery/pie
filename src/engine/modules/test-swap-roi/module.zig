@@ -9,7 +9,7 @@ pub const def: api.ModuleDef = .{
         .name = "test-swap-roi",
         .type = .compute,
         .params = &.{
-            .{ .name = "swap_roi", .len = 1, .typ = .i32 },
+            .{ .name = "swap_roi", .len = 1, .type = .{ .i32 = .{} } },
         },
         .params_ui = &.{
             .{ .name = "swap_roi", .control = .{ .checkbox = {} } },
